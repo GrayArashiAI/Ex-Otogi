@@ -171,8 +171,9 @@ func TestReplayFollow(t *testing.T) {
 	p := h.m.profiles[0]
 
 	type scored struct {
-		score, share float64
-		answered     bool // the agent spoke next in the real chat
+		score    float64
+		share    shareOf
+		answered bool // the agent spoke next in the real chat
 	}
 	var got []scored
 	for i, l := range lines {
@@ -204,13 +205,13 @@ func TestReplayFollow(t *testing.T) {
 		answered := i+1 < len(lines) && lines[i+1].Agent
 		got = append(got, scored{score: s, share: share, answered: answered})
 		mark := map[bool]string{true: "*", false: " "}[answered]
-		t.Logf("%s %.2f share %.2f: %s: %s", mark, s, share, l.From, oneLine(l.Text))
+		t.Logf("%s %.2f share %.2f of %.2f: %s: %s", mark, s, share.Ratio, share.Allowed, l.From, oneLine(l.Text))
 	}
 	for _, base := range []float64{0.5, 0.6} {
 		var pass, held, passAnswered, heldAnswered int
 		for _, g := range got {
 			switch {
-			case g.score >= shareThreshold(base, g.share):
+			case g.score >= g.share.threshold(base):
 				pass++
 				if g.answered {
 					passAnswered++
@@ -257,9 +258,10 @@ func TestReplayChime(t *testing.T) {
 	p := h.m.profiles[0]
 
 	type scored struct {
-		line         int // its index in the replay
-		score, share float64
-		chimed       bool // the agent spoke up unasked next in the real chat
+		line   int // its index in the replay
+		score  float64
+		share  shareOf
+		chimed bool // the agent spoke up unasked next in the real chat
 	}
 	var got []scored
 	for i, l := range lines {
@@ -291,7 +293,7 @@ func TestReplayChime(t *testing.T) {
 		chimed := i+1 < len(lines) && lines[i+1].Agent && lines[i+1].Kind == "chime"
 		got = append(got, scored{line: i, score: s, share: share, chimed: chimed})
 		mark := map[bool]string{true: "*", false: " "}[chimed]
-		t.Logf("%s %4d %.2f share %.2f: %s: %s", mark, i, s, share, l.From, oneLine(l.Text))
+		t.Logf("%s %4d %.2f share %.2f of %.2f: %s: %s", mark, i, s, share.Ratio, share.Allowed, l.From, oneLine(l.Text))
 	}
 	var chimed int
 	for _, g := range got {
@@ -308,7 +310,7 @@ func TestReplayChime(t *testing.T) {
 		last := -judgeHistory - 1
 		for _, g := range got {
 			switch {
-			case g.score >= shareThreshold(base, g.share):
+			case g.score >= g.share.threshold(base):
 				pass++
 				if g.line > last+judgeHistory {
 					spoke++

@@ -277,6 +277,48 @@ func TestHeardMovesThePause(t *testing.T) {
 	}
 }
 
+// Six messages after the one the agent means to add to (judge.chime.within,
+// unset), it speaks without waiting for a pause, as a busy chat does not
+// pause; a failed judgment counts all the same.
+func TestHeardSpeaksWithin(t *testing.T) {
+	t.Parallel()
+	h := newChiming(t, &decider{}, chimeProfile("luna", 0))
+	p := h.m.profiles[0]
+	if p.chimeWithin != defaultChimeWithin {
+		t.Fatalf("within %d, want %d", p.chimeWithin, defaultChimeWithin)
+	}
+	t0 := time.Now()
+	b := &batch{key: p.Name + "\x00" + group, p: p, entries: []entry{{e: h.message("Alice", "x"), at: t0}}, first: t0, deadline: t0.Add(time.Second),
+		changed: make(chan struct{}, 1), chime: true, score: 0.9, latest: t0.Add(time.Minute)}
+	h.m.mu.Lock()
+	h.m.waits[b.key] = &waiting{open: b}
+	h.m.mu.Unlock()
+	deadline := func() time.Time {
+		h.m.mu.Lock()
+		defer h.m.mu.Unlock()
+		return b.deadline
+	}
+	for i := 1; i < defaultChimeWithin; i++ {
+		at := t0.Add(time.Duration(i) * time.Second)
+		h.m.heard(p, group, at, stillAnswer{score: 0.8, known: true}, 10*time.Second)
+		if want := at.Add(chimeHold(0.9, 10*time.Second)); !deadline().Equal(want) {
+			t.Fatalf("message %d: deadline %v after t0, want the pause, %v", i, deadline().Sub(t0), want.Sub(t0))
+		}
+	}
+	sixth := t0.Add(6 * time.Second)
+	h.m.heard(p, group, sixth, stillAnswer{}, 10*time.Second)
+	if !deadline().Equal(sixth) {
+		t.Fatalf("deadline %v after t0, want the sixth message, 6s", deadline().Sub(t0))
+	}
+	// Its record says how many messages came.
+	if err := h.m.giveUp(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	if rec := lastReply(h); batchOf(t, rec)["heard"] != defaultChimeWithin {
+		t.Fatalf("record %+v", rec)
+	}
+}
+
 // A call that comes just as a message judged with it has the agent give up
 // is answered: the batch becomes one the agent was called for.
 func TestChimeCalledAsItGivesUp(t *testing.T) {
@@ -307,7 +349,7 @@ func TestChimeHeldByTheShare(t *testing.T) {
 	t.Parallel()
 	d := &decider{answer: chiming(0.6, 0)}
 	h := newChiming(t, d, chimeProfile("luna", 0))
-	for i := 1; i <= 4; i++ {
+	for i := 1; i <= 6; i++ {
 		h.replayAgent(t, "luna", "chime", fmt.Sprint(i), i)
 	}
 	// Ten lines after them, luna is out of the conversation; each of the
@@ -320,16 +362,19 @@ func TestChimeHeldByTheShare(t *testing.T) {
 	if n := h.llm["luna"].count(); n != 0 {
 		t.Fatalf("%d replies before the candidate", n)
 	}
-	// luna 4 chimes, the middle member 2: share 2, threshold
-	// 0.55 + 0.1 × 0.7 = 0.62, past the 0.6 of this one.
+	// luna 6 chimes, faded to 5.2; some 4.9 people, a typical member
+	// about 2.06: a share of 2.53 past the 1.64 they allow, the threshold
+	// 0.55 + 0.1 × 0.89, past the 0.6 of this one.
 	held := h.message("Alice", "Alice 3")
 	h.mustHandle(held)
 	if n := h.llm["luna"].count(); n != 0 || waitingToChime(h) {
 		t.Fatalf("%d replies, waiting %v", n, waitingToChime(h))
 	}
 	r := h.host.records[len(h.host.records)-1]
-	if p, _ := r.Payload.(map[string]any); r.Kind != "chat.held" || r.Event != held.ID || p["trigger"] != "chime" || p["score"] != 0.6 || p["base"] != 0.55 ||
-		math.Abs(p["threshold"].(float64)-0.62) > 1e-9 || p["share"] != 2.0 {
+	p, _ := r.Payload.(map[string]any)
+	s, _ := p["share"].(shareOf)
+	if r.Kind != "chat.held" || r.Event != held.ID || p["trigger"] != "chime" || p["score"] != 0.6 || p["base"] != 0.55 ||
+		!near(p["threshold"].(float64), 0.639329311) || !near(s.Ratio, 2.534776292) || !near(s.People, 4.856510666) {
 		t.Fatalf("held record %s %+v", r.Kind, r.Payload)
 	}
 }

@@ -173,9 +173,31 @@ type JudgeConfig struct {
 	Follow *FollowConfig `json:"follow,omitempty" doc:"Keep up an exchange the agent is in: a group message carrying on what the agent said in the last ten messages is answered, though nobody names it. Reactions that need no reply are not."`
 	Wait   *WaitConfig   `json:"wait,omitempty" doc:"In groups, wait until the sender has finished, and answer what was said to the agent meanwhile together. A wait holds one of the process's workers, at most one per agent and group."`
 	Brief  *BriefConfig  `json:"brief,omitempty" doc:"Before each reply, in any chat, ask whether the agent should look things up online before answering; when it should, the turn tells it to. Needs web_search or url_context in its tools."`
-	Chime  *ChimeConfig  `json:"chime,omitempty" doc:"Speak up unasked: in a group where the agent is not in the conversation, a message it would like to add to is answered once the chat pauses, up to 2 minutes later. Needs wait."`
+	Chime  *ChimeConfig  `json:"chime,omitempty" doc:"Speak up unasked: in a group where the agent is not in the conversation, a message it would like to add to is answered once the chat pauses, or once the chat has moved on by chime.within. Needs wait."`
 	Stale  *StaleConfig  `json:"stale,omitempty" doc:"In groups, before a reply's first message goes out, when someone else spoke after the agent started it: ask whether whoever asked took the question back, or someone else already answered it, and if so do not send it. The agent then does not stream in groups, so nothing shows before the check."`
+	Pace   *PaceConfig   `json:"pace,omitempty" doc:"How much the agent may follow up and speak up unasked against how much the others talk. Without this block, its defaults."`
 }
+
+// PaceConfig configures the agent's share of a group chat: how much it
+// follows up and speaks up unasked, against how much the others talk.
+type PaceConfig struct {
+	Memory   float64        `json:"memory,omitempty" minimum:"1" default:"50" doc:"After how many of the chat's messages one counts half as much. Those who stopped talking fade out with it: in a busy chat within minutes, in a slow one over hours."`
+	Silence  otogi.Duration `json:"silence,omitempty" default:"1m" doc:"Silence past the chat's normal pause counts as one more message per this much, so that a chat picked up hours later has mostly forgotten the last: some 4 hours leave its last few messages, 12 nothing."`
+	PauseMax otogi.Duration `json:"pause_max,omitempty" default:"30m" doc:"The longest a pause may count as normal. The normal pause is how long the chat's longer pauses run: the 95th percentile of its last 20, estimated robustly on a log scale."`
+	Alone    float64        `json:"alone,omitempty" minimum:"0" default:"0.8" doc:"How much the agent may follow up and speak up unasked with one person talking, as a multiple of what that person says, before its thresholds rise by 0.1 per time more, up to 0.8. Replies it was called for do not count."`
+	Crowd    float64        `json:"crowd,omitempty" minimum:"0" default:"3" doc:"The multiple of a typical member's talk the agent may reach as more people talk: from alone towards this, never past it."`
+	Growth   float64        `json:"growth,omitempty" exclusiveMinimum:"0" default:"8" doc:"How many more people it takes to get two thirds of the way from alone to crowd. People count by how much each talks: two talking alike are two; one of them saying a word now and then, little more than one."`
+}
+
+// The pace of a profile that sets none.
+const (
+	defaultPaceMemory   = 50.0
+	defaultPaceSilence  = time.Minute
+	defaultPacePauseMax = 30 * time.Minute
+	defaultPaceAlone    = 0.8
+	defaultPaceCrowd    = 3.0
+	defaultPaceGrowth   = 8.0
+)
 
 // StaleConfig configures the check before a group reply goes out.
 type StaleConfig struct {
@@ -186,7 +208,11 @@ type StaleConfig struct {
 type ChimeConfig struct {
 	Threshold float64 `json:"threshold,omitempty" minimum:"0" maximum:"1" default:"0.55" doc:"How sure the judgment must be that the agent would like to add to a message. It rises with how often the agent has spoken up unasked, as judge.follow's does."`
 	Still     float64 `json:"still,omitempty" minimum:"0" maximum:"1" default:"0.5" doc:"While the agent waits for the chat to pause before speaking up, each other message asks whether it still means to: how sure the judgment must be that it does, or it gives up. Lower keeps it waiting through more of the chat."`
+	Within    int     `json:"within,omitempty" minimum:"1" maximum:"9" default:"6" doc:"The most messages the agent waits through for the chat to pause before speaking up all the same; it waits 2 minutes at most either way. Under ten, so that the message it means to add to is still among those the judgments see."`
 }
+
+// defaultChimeWithin is the within of a chime block that sets none.
+const defaultChimeWithin = 6
 
 // BriefConfig configures the judgment asked before each reply.
 type BriefConfig struct {
@@ -214,7 +240,7 @@ type WakeConfig struct {
 // FollowConfig configures answering messages judged to carry on an exchange
 // with the agent.
 type FollowConfig struct {
-	Threshold float64 `json:"threshold,omitempty" minimum:"0" maximum:"1" default:"0.6" doc:"How sure the judgment must be that a message carries on the exchange with the agent. Where the agent has followed up more than 1.3 times as often as the middle member of the conversation has spoken, it rises by 0.1 per time more, up to 0.8; replies the agent was called for do not count."`
+	Threshold float64 `json:"threshold,omitempty" minimum:"0" maximum:"1" default:"0.6" doc:"How sure the judgment must be that a message carries on the exchange with the agent. It rises with how often the agent has followed up and spoken up unasked, as judge.pace says."`
 }
 
 const (
@@ -247,12 +273,16 @@ type profile struct {
 	follow   float64 // how sure a judgment must be that a message carries on its exchange; 0 when not judged
 	chime    float64 // how sure a judgment must be that it would like to speak up; 0 when not judged
 	still    float64 // how sure a judgment must be, while it waits to speak up, that it still means to
-	// chimeMax is the longest it waits for a chat to pause before speaking
-	// up: chimeHoldMax, or half of timeout, which also bounds the reply.
-	chimeMax time.Duration
-	rules    string  // what else counts as talking to it, for judgments
-	lookup   float64 // how sure a judgment must be that it should look things up first; 0 when not asked
-	stale    float64 // how sure the check before a group reply goes out must be to hold it back; 0 when not checked
+	// chimeWithin is how many messages may come after the one the agent
+	// waits to speak up on before it speaks without waiting for a pause;
+	// chimeMax, the longest it waits all the same: chimeHoldMax, or half of
+	// timeout, which also bounds the reply.
+	chimeWithin int
+	chimeMax    time.Duration
+	pace        pace    // its share of the chat
+	rules       string  // what else counts as talking to it, for judgments
+	lookup      float64 // how sure a judgment must be that it should look things up first; 0 when not asked
+	stale       float64 // how sure the check before a group reply goes out must be to hold it back; 0 when not checked
 	// waitMin and waitMax bound how long it waits in groups for the sender
 	// to finish; waitMax is 0 when it does not wait.
 	waitMin, waitMax time.Duration
@@ -437,7 +467,13 @@ func (c *Config) profiles(providers func(string) (llm.Provider, error)) ([]*prof
 			if pc.Judge.Chime != nil {
 				p.chime = cmp.Or(pc.Judge.Chime.Threshold, defaultChime)
 				p.still = cmp.Or(pc.Judge.Chime.Still, defaultStill)
+				p.chimeWithin = cmp.Or(pc.Judge.Chime.Within, defaultChimeWithin)
 			}
+			pace, err := paceOf(pc.Judge.Pace)
+			if err != nil {
+				refuse(".judge.pace", err)
+			}
+			p.pace = pace
 			if pc.Judge.Stale != nil {
 				p.stale = cmp.Or(pc.Judge.Stale.Threshold, defaultStale)
 			}

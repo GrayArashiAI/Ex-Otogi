@@ -66,7 +66,10 @@ func TestFollowUp(t *testing.T) {
 	}
 	rec := lastReply(h)
 	j := rec["judged"].(*judgment)
-	if rec["trigger"] != "follow" || j.Score != 0.9 || j.Threshold != 0.5 || j.Share == nil || *j.Share != 0.5 {
+	// Alice's two messages one step apart, luna's turn a step back: its
+	// share is about half of hers, under the 0.8 one person allows.
+	if rec["trigger"] != "follow" || j.Score != 0.9 || j.Threshold != 0.5 || j.Share == nil ||
+		!near(j.Share.Ratio, 0.49653432) || !near(j.Share.People, 1) || !near(j.Share.Allowed, 0.8) {
 		t.Fatalf("record %+v, judged %+v", rec, j)
 	}
 
@@ -77,10 +80,9 @@ func TestFollowUp(t *testing.T) {
 	}
 }
 
-// The follow threshold rises once the agent has spoken up unasked more than
-// 1.3 times as often as the middle member, counting only members with two
-// messages or more, and the agent's turns, not its messages. Replies it was
-// called for do not count.
+// The follow threshold rises once the agent's share passes what the people
+// talking allow, counting its turns, not its messages. Replies it was called
+// for do not count. The numbers are computed apart, in a reference script.
 func TestFollowShare(t *testing.T) {
 	d := &decider{follow: map[string]float64{"a1": 0.1}} // nothing follows up yet
 	h := newJudged(t, d, followProfile("luna", 0, 0.5))
@@ -94,9 +96,10 @@ func TestFollowShare(t *testing.T) {
 	h.replayAgent(t, "luna", "decision", "called again", 6)
 	h.replayAgent(t, "luna", "follow", "4", 4)
 	h.mustHandle(h.message("Carol", "[sticker]"))
-	// luna 4 unasked turns (the two it was called for do not count);
-	// Alice 2, Bob 2 (Carol's one message does not count): share 2,
-	// threshold 0.5 + 0.1 × 0.7 = 0.57.
+	// luna 4 unasked turns, faded (the two it was called for do not
+	// count); Alice, Bob, Bob and Carol, then Alice: some 2.8 people, a
+	// typical member about 1.77, a share of 2.17 past the 1.24 they allow,
+	// and the threshold 0.5 + 0.1 × 0.93.
 	d.follow["a1"] = 0.56
 	held := h.message("Alice", "aa")
 	h.mustHandle(held)
@@ -105,15 +108,19 @@ func TestFollowShare(t *testing.T) {
 	}
 	// Held back by the share alone, so it is recorded.
 	r := h.host.records[len(h.host.records)-1]
-	if p, _ := r.Payload.(map[string]any); r.Kind != "chat.held" || r.Outcome != "skipped" || r.Event != held.ID || p["profile"] != "luna" || p["trigger"] != "follow" ||
-		p["score"] != 0.56 || p["base"] != 0.5 || math.Abs(p["threshold"].(float64)-0.57) > 1e-9 || p["share"] != 2.0 {
+	p, _ := r.Payload.(map[string]any)
+	s, _ := p["share"].(shareOf)
+	if r.Kind != "chat.held" || r.Outcome != "skipped" || r.Event != held.ID || p["profile"] != "luna" || p["trigger"] != "follow" ||
+		p["score"] != 0.56 || p["base"] != 0.5 || !near(p["threshold"].(float64), 0.593017494) ||
+		!near(s.Ratio, 2.170401762) || !near(s.Allowed, 1.240226824) || !near(s.Turns, 3.837240833) || !near(s.Typical, 1.767986416) || !near(s.People, 2.786179496) {
 		t.Fatalf("held record %s %s %+v", r.Kind, r.Outcome, r.Payload)
 	}
-	// Alice now has 3: middle 2.5, share 1.6, threshold 0.53.
-	d.follow["a1"] = 0.54
+	// Alice's third message: the typical member up, the share down to
+	// 1.77 against 1.19, the threshold 0.558.
+	d.follow["a1"] = 0.56
 	h.mustHandle(h.message("Alice", "aaa"))
 	j, _ := lastReply(h)["judged"].(*judgment)
-	if j == nil || math.Abs(*j.Share-1.6) > 1e-9 || math.Abs(j.Threshold-0.53) > 1e-9 {
+	if j == nil || j.Share == nil || !near(j.Share.Ratio, 1.772497269) || !near(j.Threshold, 0.558142) {
 		t.Fatalf("judged %+v", j)
 	}
 	// Its reply is a follow-up too: the next share counts it.
@@ -122,26 +129,37 @@ func TestFollowShare(t *testing.T) {
 	}
 }
 
-// The share is of the conversation the message is in: follow-ups and
-// members' messages before half an hour of quiet do not count.
-func TestFollowShareIsOfTheConversation(t *testing.T) {
-	d := &decider{follow: map[string]float64{"a1": 0.1}} // nothing follows up yet
-	h := newJudged(t, d, followProfile("luna", 0, 0.5))
-	h.mustHandle(h.message("Bob", "b"))
-	for i := range 4 {
-		h.replayAgent(t, "luna", "follow", "earlier", i)
-	}
-	h.mustHandle(h.message("Bob", "bb"))
-	h.now = h.now.Add(31 * time.Minute)
-	h.mustHandle(h.message("Alice", "a"))
-	h.replayAgent(t, "luna", "follow", "now", 4)
-	// Now: luna 1, Alice 2, share 0.5, the threshold as set. With the
-	// earlier conversation, luna 5 and Bob 2 would make it 2.5, and 0.62.
-	d.follow["a1"] = 0.55
-	h.mustHandle(h.message("Alice", "aa"))
-	j, _ := lastReply(h)["judged"].(*judgment)
-	if len(h.llm["luna"].requests) != 1 || j == nil || *j.Share != 0.5 || j.Threshold != 0.5 {
-		t.Fatalf("replies %d, judged %+v", len(h.llm["luna"].requests), j)
+// What came before a long silence fades: at once, luna's four follow-ups
+// with Bob hold it back; four hours on, only a little of them is left; twelve
+// hours on, the share is what it would be had they never been.
+func TestFollowShareFades(t *testing.T) {
+	for _, c := range []struct {
+		silence   time.Duration
+		ratio     float64
+		threshold float64
+	}{
+		{0, 2.461549636, 0.640313607},
+		{4 * time.Hour, 0.5829023, 0.5},
+		{12 * time.Hour, 0.496644123, 0.5}, // a chat of Alice and luna alone: 0.49653432
+	} {
+		t.Run(c.silence.String(), func(t *testing.T) {
+			d := &decider{follow: map[string]float64{"a1": 0.1}} // nothing follows up yet
+			h := newJudged(t, d, followProfile("luna", 0, 0.5))
+			h.mustHandle(h.message("Bob", "b"))
+			for i := range 4 {
+				h.replayAgent(t, "luna", "follow", "earlier", i)
+			}
+			h.mustHandle(h.message("Bob", "bb"))
+			h.now = h.now.Add(c.silence)
+			h.mustHandle(h.message("Alice", "a"))
+			h.replayAgent(t, "luna", "follow", "now", 4)
+			d.follow["a1"] = 0.7
+			h.mustHandle(h.message("Alice", "aa"))
+			j, _ := lastReply(h)["judged"].(*judgment)
+			if j == nil || j.Share == nil || !near(j.Share.Ratio, c.ratio) || !near(j.Threshold, c.threshold) {
+				t.Fatalf("judged %+v", j)
+			}
+		})
 	}
 }
 
@@ -216,15 +234,15 @@ func turnCause(t *testing.T, h *harness, source string) string {
 
 func TestFollowThreshold(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ base, share, want float64 }{
-		{0.5, 0, 0.5},
-		{0.5, 1.3, 0.5},
-		{0.5, 2.3, 0.6},
-		{0.5, 9, 0.8},
-		{0.85, 9, 0.85}, // a base above the cap stays
+	for _, c := range []struct{ base, ratio, allowed, want float64 }{
+		{0.5, 0, 0.8, 0.5},
+		{0.5, 1.3, 1.3, 0.5},
+		{0.5, 2.3, 1.3, 0.6},
+		{0.5, 9, 1.3, 0.8},
+		{0.85, 9, 1.3, 0.85}, // a base above the cap stays
 	} {
-		if got := shareThreshold(c.base, c.share); math.Abs(got-c.want) > 1e-9 {
-			t.Errorf("shareThreshold(%v, %v) = %v, want %v", c.base, c.share, got, c.want)
+		if got := (shareOf{Ratio: c.ratio, Allowed: c.allowed}).threshold(c.base); math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("threshold(%v) of share %v allowed %v = %v, want %v", c.base, c.ratio, c.allowed, got, c.want)
 		}
 	}
 }
@@ -282,6 +300,7 @@ func TestFollowThresholdFactor(t *testing.T) {
 	d := &decider{follow: map[string]float64{"a1": 0.5}}
 	h := newJudged(t, d, followProfile("luna", 0, 0.6))
 	h.know(PersonConfig{User: "telegram:user:Owner", ThresholdFactor: 0.8}, PersonConfig{User: "telegram:user:Joker", ThresholdFactor: 2})
+	h.mustHandle(h.message("Owner", "anyone around?")) // so that luna's one turn leaves its share under what one person allows
 	h.replayAgent(t, "luna", "follow", "hi", 1)
 	h.mustHandle(h.message("Owner", "and then?"))
 	j, _ := lastReply(h)["judged"].(*judgment)

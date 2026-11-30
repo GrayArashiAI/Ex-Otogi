@@ -3,6 +3,7 @@ package chat
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -385,10 +386,28 @@ func TestReplayTimed(t *testing.T) {
 	name := cmp.Or(os.Getenv("OTOGI_CHAT_REPLAY_AGENT"), "luna")
 	agent := ProfileConfig{Name: name, Keywords: []string{name}, Provider: "replay", Model: modelName, System: strings.TrimSpace(string(system)),
 		Judge: &JudgeConfig{Rules: os.Getenv("OTOGI_CHAT_REPLAY_RULES"), Wake: &WakeConfig{}, Wait: &WaitConfig{}, Follow: &FollowConfig{}, Chime: &ChimeConfig{}}}
+	if j := os.Getenv("OTOGI_CHAT_REPLAY_JUDGE"); j != "" {
+		var judge JudgeConfig
+		if err := json.Unmarshal([]byte(j), &judge); err != nil {
+			t.Fatal(err)
+		}
+		agent.Judge = &judge
+	}
 	realtime := os.Getenv("OTOGI_CHAT_REPLAY_REALTIME") == "1"
 	start := time.Now()
 	records := replayTimed(t, realtime, readReplay(t, file), Config{Profiles: []ProfileConfig{agent}}, dh.services[decision.Service].(decision.Decider), model)
 	t.Logf("%s; %d decision requests; real time %s (realtime %v)", timedSummary(records), len(dh.records), time.Since(start).Round(time.Second), realtime)
+	if path := os.Getenv("OTOGI_CHAT_REPLAY_OUT"); path != "" {
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		for _, r := range records {
+			line, _ := json.Marshal(map[string]any{"at_ms": r.at.Milliseconds(), "kind": r.r.Kind, "outcome": r.r.Outcome, "payload": r.r.Payload})
+			_, _ = f.Write(append(line, '\n'))
+		}
+	}
 }
 
 // scripted answers the judgment by the text of the message asked about: the

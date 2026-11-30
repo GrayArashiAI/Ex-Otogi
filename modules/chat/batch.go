@@ -76,6 +76,9 @@ type batch struct {
 	// when the message it meant to add to left the recent chat.
 	gaveUp bool
 	still  *float64
+	// heard is how many messages not calling the agent came while it waited
+	// to speak up: at p.chimeWithin it speaks without waiting for a pause.
+	heard int
 }
 
 // entry is a message in a batch.
@@ -329,7 +332,7 @@ func (m *Module) enter(p *profile, en entry, done float64, known bool, r time.Du
 			// agent was called for, waited for from this message. A
 			// message judged with this one may have just had the agent
 			// give up; the call is answered all the same.
-			b.chime, b.first, b.gaveUp, b.still = false, en.at, false, nil
+			b.chime, b.first, b.gaveUp, b.still, b.heard = false, en.at, false, nil, 0
 		}
 		// Messages judged together reach here in no particular order.
 		b.entries = append(b.entries, en)
@@ -359,8 +362,10 @@ type stillAnswer struct {
 // heard is what a message of chat that did not call p, arriving at at from a
 // sender typing at rhythm r, does to p's wait to speak up: the agent gives
 // up when the judgment says it no longer means to, or when the message it
-// meant to add to has left the recent chat; otherwise the pause is waited
-// for from this message. A failed judgment changes nothing.
+// meant to add to has left the recent chat; once p.chimeWithin messages have
+// come, it speaks without waiting for a pause, as a busy chat does not
+// pause; otherwise the pause is waited for from this message. A failed
+// judgment counts the message and changes nothing else.
 func (m *Module) heard(p *profile, chat string, at time.Time, s stillAnswer, r time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -369,12 +374,15 @@ func (m *Module) heard(p *profile, chat string, at time.Time, s stillAnswer, r t
 		return
 	}
 	b := w.open
+	b.heard++
 	switch {
 	case s.gone:
 		b.gaveUp = true
 	case s.known && s.score < p.still:
 		score := s.score
 		b.gaveUp, b.still = true, &score
+	case b.heard >= p.chimeWithin:
+		b.deadline = minTime(b.deadline, at)
 	case s.known:
 		b.deadline = minTime(at.Add(chimeHold(b.score, r)), b.latest)
 	default:
@@ -469,7 +477,7 @@ func (m *Module) run(ctx context.Context, inv otogi.Invocation, b *batch) error 
 	w.open = nil
 	done := make(chan struct{})
 	w.replying = done
-	entries, previous := b.entries, w.last
+	entries, previous, heard := b.entries, w.last, b.heard
 	w.last = spoken{from: time.Now()}
 	m.mu.Unlock()
 	waited := time.Since(b.first)
@@ -485,7 +493,7 @@ func (m *Module) run(ctx context.Context, inv otogi.Invocation, b *batch) error 
 		close(done)
 	}()
 	var err error
-	text, err = m.answerBatch(ctx, inv, b.p, entries, previous, waited)
+	text, err = m.answerBatch(ctx, inv, b.p, entries, previous, batchInfo{waited: waited, heard: heard})
 	return err
 }
 
@@ -495,7 +503,7 @@ func (m *Module) run(ctx context.Context, inv otogi.Invocation, b *batch) error 
 func (m *Module) giveUp(ctx context.Context, b *batch) error {
 	m.drop(b)
 	m.mu.Lock()
-	info := &batchInfo{waited: time.Since(b.first), still: b.still}
+	info := &batchInfo{waited: time.Since(b.first), still: b.still, heard: b.heard}
 	entries := slices.Clone(b.entries)
 	m.mu.Unlock()
 	for _, en := range entries {
@@ -518,10 +526,10 @@ func (m *Module) drop(b *batch) {
 // answerBatch has p answer entries, after leaving out those that arrived
 // during the previous reply when that reply already did for them; it returns
 // what the agent said.
-func (m *Module) answerBatch(ctx context.Context, inv otogi.Invocation, p *profile, entries []entry, previous spoken, waited time.Duration) (string, error) {
+func (m *Module) answerBatch(ctx context.Context, inv otogi.Invocation, p *profile, entries []entry, previous spoken, base batchInfo) (string, error) {
 	entries = slices.Clone(entries)
 	slices.SortStableFunc(entries, func(a, b entry) int { return a.at.Compare(b.at) })
-	info := &batchInfo{waited: waited}
+	info := &base
 	during := func(en entry) bool { return previous.during(en.at) }
 	var told *briefing
 	if slices.ContainsFunc(entries, during) {
