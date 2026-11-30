@@ -163,6 +163,27 @@ func TestReconfigureReplacesDependentsWithTheirProvider(t *testing.T) {
 	}
 }
 
+// A removal refused names every module holding the removed one's services,
+// and each service it holds.
+func TestReconfigureNamesEveryHolder(t *testing.T) {
+	provider := starterModule{moduleFunc: describe("p", []string{"a", "b"}, nil), start: func(h otogi.Host) error {
+		return errors.Join(h.Provide("a", english{}), h.Provide("b", english{}))
+	}}
+	k := start(t, Config{}, []otogi.Module{provider, describe("c1", nil, []string{"a"}), describe("c2", nil, []string{"b", "a"})}, nil, nil)
+	err := k.Reconfigure(context.Background(), nil, []otogi.ModuleID{"p"})
+	var held *HeldError
+	if !errors.As(err, &held) || !errors.Is(err, otogi.ErrInvalid) {
+		t.Fatalf("removing a module others hold: %v", err)
+	}
+	want := []Hold{{Holder: "c1", Service: "a", Provider: "p"}, {Holder: "c2", Service: "a", Provider: "p"}, {Holder: "c2", Service: "b", Provider: "p"}}
+	if !slices.Equal(held.Holds, want) {
+		t.Fatalf("holds %+v, want %+v", held.Holds, want)
+	}
+	if got := len(k.Descriptors()); got != 3 {
+		t.Fatalf("%d modules run after the refusal, want 3", got)
+	}
+}
+
 // The composition root finds the service the running provider gave: the
 // new instance's after a replacement, none once the provider is removed.
 func TestServiceIsTheRunningProviders(t *testing.T) {

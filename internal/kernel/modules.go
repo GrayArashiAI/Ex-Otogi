@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -81,6 +82,30 @@ func newRouting(entries []*moduleEntry) (*routing, error) {
 	return r, nil
 }
 
+// HeldError is Reconfigure's refusal to replace or remove modules whose
+// services running modules hold without being replaced with them. It wraps
+// otogi.ErrInvalid.
+type HeldError struct {
+	Holds []Hold // sorted by holder, then service
+}
+
+// Hold is a service a running module holds of a module replaced or removed.
+type Hold struct {
+	Holder   otogi.ModuleID
+	Service  string
+	Provider otogi.ModuleID
+}
+
+func (e *HeldError) Error() string {
+	each := make([]string, len(e.Holds))
+	for i, h := range e.Holds {
+		each[i] = fmt.Sprintf("module %q holds service %q of %q; replace it too", h.Holder, h.Service, h.Provider)
+	}
+	return strings.Join(each, "; ")
+}
+
+func (e *HeldError) Unwrap() error { return otogi.ErrInvalid }
+
 // Reconfigure changes the running module set: each module in set replaces
 // the running module with its ID, or is added, and each module in remove is
 // removed. The new instances start first, in dependency order, and receive
@@ -92,7 +117,7 @@ func newRouting(entries []*moduleEntry) (*routing, error) {
 //
 // The modules requiring a replaced module's services hold the old services,
 // so they must be replaced with it (see Dependents); otherwise Reconfigure
-// returns ErrInvalid. Reconfigure calls run one at a time.
+// returns a *HeldError naming them. Reconfigure calls run one at a time.
 func (k *Kernel) Reconfigure(ctx context.Context, set []otogi.Module, remove []otogi.ModuleID) error {
 	k.reconfiguring.Lock()
 	defer k.reconfiguring.Unlock()
@@ -126,16 +151,23 @@ func (k *Kernel) Reconfigure(ctx context.Context, set []otogi.Module, remove []o
 		fresh = append(fresh, entry)
 	}
 	entries := slices.Clone(fresh)
+	var held HeldError
 	for _, entry := range cur.modules {
 		if replaced[entry.descriptor.ID] {
 			continue
 		}
 		for name := range entry.requires {
 			if p := cur.providers[name]; replaced[p.descriptor.ID] {
-				return fmt.Errorf("reconfigure: module %q holds service %q of %q; replace it too: %w", entry.descriptor.ID, name, p.descriptor.ID, otogi.ErrInvalid)
+				held.Holds = append(held.Holds, Hold{Holder: entry.descriptor.ID, Service: name, Provider: p.descriptor.ID})
 			}
 		}
 		entries = append(entries, entry)
+	}
+	if len(held.Holds) > 0 {
+		slices.SortFunc(held.Holds, func(a, b Hold) int {
+			return cmp.Or(cmp.Compare(a.Holder, b.Holder), cmp.Compare(a.Service, b.Service))
+		})
+		return fmt.Errorf("reconfigure: %w", &held)
 	}
 	next, err := newRouting(entries)
 	if err != nil {

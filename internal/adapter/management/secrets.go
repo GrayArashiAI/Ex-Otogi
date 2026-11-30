@@ -27,7 +27,8 @@ type Secrets interface {
 	DeleteSecret(ctx context.Context, name, by string) (restarted []string, err error)
 }
 
-// ErrInUse is what Secrets returns for deleting a secret settings need.
+// ErrInUse is the refusal of a change something running needs undone: deleting
+// a secret settings need, or turning off a module other modules use.
 var ErrInUse = errors.New("in use")
 
 // Secret is a secret's name and where its value is, never the value.

@@ -38,7 +38,7 @@ export function XGlyph(props: SVGProps<SVGSVGElement>) {
 }
 
 /** BilibiliGlyph is Bilibili's TV mark (Simple Icons, CC0), drawn for the
- * Bilibili cards module. */
+ * Bilibili module. */
 export function BilibiliGlyph(props: SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden {...props}>
@@ -104,8 +104,9 @@ const modules: Record<string, ModuleMeta> = {
     tone: "orange",
   },
   bilibili: {
-    title: "Bilibili cards",
-    about: "Answers links to Bilibili videos with a card.",
+    title: "Bilibili",
+    about:
+      "Answers links to Bilibili videos with a card, and gives agents tools to look up a video and read its subtitles.",
     icon: BilibiliGlyph,
     tone: "rose",
   },

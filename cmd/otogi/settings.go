@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -301,11 +303,30 @@ func (s *moduleSettings) applyModule(ctx context.Context, module otogi.ModuleID,
 		remove = append(remove, module)
 	}
 	if len(set) > 0 || len(remove) > 0 {
-		if err := s.kernel.Reconfigure(ctx, set, remove); err != nil {
+		err := s.kernel.Reconfigure(ctx, set, remove)
+		var held *kernel.HeldError
+		if len(remove) > 0 && errors.As(err, &held) {
+			return nil, inUse(module, held)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
 	return dependents, nil
+}
+
+// inUse is the refusal to turn off a module running modules hold services
+// of, saying what to change first.
+func inUse(module otogi.ModuleID, held *kernel.HeldError) error {
+	each := make([]string, len(held.Holds))
+	for i, h := range held.Holds {
+		if h.Service == llm.ToolsService(module) {
+			each[i] = fmt.Sprintf("%s gives its agents its tools, so take %s out of %s's tools first", h.Holder, module, h.Holder)
+		} else {
+			each[i] = fmt.Sprintf("%s uses its service %s, so change %s's settings to no longer need it first", h.Holder, h.Service, h.Holder)
+		}
+	}
+	return fmt.Errorf("turn %s off: %s: %w", module, strings.Join(each, "; "), management.ErrInUse)
 }
 
 // startAfter starts the modules that what changed, stored by now, may have
