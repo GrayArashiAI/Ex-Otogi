@@ -3,6 +3,7 @@ package chat
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -200,6 +201,44 @@ func TestMemoryCandidates(t *testing.T) {
 	}
 	if _, ok := lastReply(h)["recall"]; ok {
 		t.Error("the record says something was asked")
+	}
+}
+
+// Memories are asked about only for the people in the recent chat the
+// judgment sees, its last ten messages, however far back the agent sees;
+// with more than 60, those about who sent the batch come before those
+// reviewed last.
+func TestMemoryCandidatesTheJudgmentSees(t *testing.T) {
+	t.Parallel()
+	d := &decider{answer: memoryScores(nil)}
+	p := bringer()
+	p.Context = ptr(30)
+	h := newJudged(t, d, p)
+	h.noted(chat1, "Carol sings", map[string]string{"user:Carol": "Carol"}, noteDay)
+	h.noted(chat1, "Bob sails", map[string]string{"user:Bob": "Bob"}, noteDay)
+	h.mustHandle(h.message("Carol", "la la"))
+	for i := range 10 {
+		h.mustHandle(h.message("Bob", fmt.Sprintf("wind %d", i)))
+	}
+	h.mustHandle(h.message("Alice", "otogi anyone sailing?"))
+	asked := d.requests[0].Questions
+	if _, ok := asked["m1"]; ok || len(asked) != 1 {
+		t.Fatalf("asked about %v: want Bob's only, Carol eleven messages back", slices.Collect(maps.Keys(asked)))
+	}
+
+	d = &decider{answer: memoryScores(nil)}
+	h = newJudged(t, d, bringer())
+	h.noted(chat1, "Alice knits", map[string]string{"user:Alice": "Alice"}, noteDay)
+	for i := range memoryCandidatesMost + 1 {
+		h.noted(chat1, fmt.Sprintf("joke %d", i), map[string]string{}, noteDay.Add(time.Duration(i+1)*time.Minute))
+	}
+	h.mustHandle(h.message("Alice", "otogi hi"))
+	asked = d.requests[0].Questions
+	_, alice := asked["m1"]
+	_, oldest := asked["m2"]
+	_, next := asked["m3"]
+	if len(asked) != memoryCandidatesMost || !alice || oldest || next {
+		t.Fatalf("%d questions: Alice's %v, the two oldest jokes %v %v", len(asked), alice, oldest, next)
 	}
 }
 
