@@ -332,7 +332,7 @@ func (m *Module) enter(p *profile, en entry, done float64, known bool, r time.Du
 			// agent was called for, waited for from this message. A
 			// message judged with this one may have just had the agent
 			// give up; the call is answered all the same.
-			b.chime, b.first, b.gaveUp, b.still, b.lastAt = false, en.at, false, nil, time.Time{}
+			b.chime, b.first, b.gaveUp, b.still = false, en.at, false, nil
 		}
 		// Messages judged together reach here in no particular order: the
 		// one that arrived last sets when the batch is due, as its sender
