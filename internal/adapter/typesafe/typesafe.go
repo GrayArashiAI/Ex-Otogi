@@ -145,9 +145,11 @@ func (p *Provider) Decide(ctx context.Context, model string, req decision.Reques
 	return answers, ex, nil
 }
 
-// jsonText is v as JSON, with characters such as <, >, and & as they are:
-// escaped for HTML, as json.Marshal has them, each takes several tokens
-// for the same meaning.
+// jsonText is v as JSON, with characters such as <, >, and & as they are,
+// not escaped for HTML as json.Marshal has them: the state the decision
+// module records reads as the chat had it, as Gemini's adapter sends it.
+// Jev parses the body, so the escaping changes nothing it reads: the same
+// state, escaped and not, counted 376 input tokens either way (2026-12-01).
 func jsonText(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
