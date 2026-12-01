@@ -64,23 +64,28 @@ func memoryQuestion(id string) decision.Question {
 }
 
 // memoryCandidates is what p's memory of the chat of es is asked about
-// before it answers them: the entries about the people who sent es or a
-// message of the recent chat it sees, and those about no one, the chat's
-// own; with more than memoryCandidatesMost, the operator's first, then
-// those reviewed last. remembers
-// is whether p remembers anything of the chat at all.
+// before it answers them: the entries about the people who sent es or one
+// of the last judgeHistory messages, the recent chat the judgment sees
+// (within what the agent sees), and those about no one, the chat's own;
+// with more than memoryCandidatesMost, the operator's first, then those
+// about the people who sent es, then those reviewed last. People further
+// back than the judgment sees could only be judged by name: on Eku's chats,
+// reading the recent chat as far as the agent sees (30 messages) asked
+// about 48 memories a reply, at 81 tokens each, and kept to what the
+// judgment sees, 29. remembers is whether p remembers anything of the chat
+// at all.
 func (m *Module) memoryCandidates(ctx context.Context, p *profile, es []otogi.Event) (candidates []memoryEntry, remembers bool, err error) {
 	to := es[0].Destination()
 	book, err := m.store.book(ctx, p.Name, to)
 	if err != nil || len(book) == 0 {
 		return nil, false, err
 	}
-	present := map[string]bool{}
+	senders, present := map[string]bool{}, map[string]bool{}
 	for _, e := range es {
-		present[string(e.Actor.ID)] = true
+		senders[string(e.Actor.ID)], present[string(e.Actor.ID)] = true, true
 	}
 	if p.context > 0 {
-		recent, err := m.store.newest(ctx, to, p.context)
+		recent, err := m.store.newest(ctx, to, min(p.context, judgeHistory))
 		if err != nil {
 			return nil, false, err
 		}
@@ -103,9 +108,23 @@ func (m *Module) memoryCandidates(ctx context.Context, p *profile, es []otogi.Ev
 	}
 	if len(out) > memoryCandidatesMost {
 		// The operator's are few, added one by one, and meant to be used.
+		aboutSenders := func(e memoryEntry) bool {
+			for id := range e.People {
+				if senders[id] {
+					return true
+				}
+			}
+			return false
+		}
 		slices.SortStableFunc(out, func(a, b memoryEntry) int {
 			if a.kept() != b.kept() {
 				if a.kept() {
+					return -1
+				}
+				return 1
+			}
+			if x, y := aboutSenders(a), aboutSenders(b); x != y {
+				if x {
 					return -1
 				}
 				return 1
