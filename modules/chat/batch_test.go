@@ -181,6 +181,36 @@ func TestMessagesArrivingTogetherAreJudgedTogether(t *testing.T) {
 	}
 }
 
+// Messages judged together enter their batch in no particular order: the
+// one that arrived last sets when it is due, whichever enters last, both
+// when it is finished and the earlier is not and the other way round.
+func TestTheLatestMessageSetsTheDue(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		earlier, later float64 // how sure each is that its sender has finished
+		want           time.Duration
+	}{
+		{0, 1, 2 * time.Second},                           // 1s after it, plus wait.min
+		{1, 0, 2*time.Second + 3*time.Second},             // and 1.5 rhythms of 2s
+		{0.5, 0.5, 2*time.Second + 1500*time.Millisecond}, // half that
+	} {
+		h := newJudged(t, &decider{}, waitingProfile("luna", time.Second, time.Minute))
+		p, t0, r := h.m.profiles[0], time.Now(), 2*time.Second
+		later := entry{e: h.message("Bob", "luna?"), at: t0.Add(time.Second), trigger: "decision", j: &judgment{Score: 0.9, Threshold: 0.7}}
+		earlier := entry{e: h.message("Alice", "luna, about"), at: t0, trigger: "decision", j: &judgment{Score: 0.9, Threshold: 0.7}}
+		b := h.m.enter(p, later, c.later, true, r, false)
+		if b == nil || h.m.enter(p, earlier, c.earlier, true, r, false) != nil {
+			t.Fatal("want one batch, opened by the first to enter")
+		}
+		h.m.mu.Lock()
+		got := b.deadline
+		h.m.mu.Unlock()
+		if want := t0.Add(c.want); !got.Equal(want) {
+			t.Errorf("earlier %v, later %v: due %v after the earlier, want %v", c.earlier, c.later, got.Sub(t0), c.want)
+		}
+	}
+}
+
 // A batch that falls due while a message that arrived before then is still
 // being judged waits for it: the message joins and is answered with the rest,
 // not on its own after.
