@@ -99,7 +99,7 @@ type failure struct {
 // it.
 func (p *Provider) Decide(ctx context.Context, model string, req decision.Request) (decision.Answers, decision.Exchange, error) {
 	ex := decision.Exchange{Model: model}
-	state, err := json.Marshal(req.State)
+	state, err := jsonText(req.State)
 	if err != nil {
 		return nil, ex, fmt.Errorf("%s: state: %w: %w", p.label, err, otogi.ErrInvalid)
 	}
@@ -113,7 +113,7 @@ func (p *Provider) Decide(ctx context.Context, model string, req decision.Reques
 		questions[id] = tq
 	}
 	ex.Questions = questions
-	body, err := json.Marshal(request{Model: model, State: state, Questions: questions})
+	body, err := jsonText(request{Model: model, State: state, Questions: questions})
 	if err != nil {
 		return nil, ex, fmt.Errorf("%s: request: %w: %w", p.label, err, otogi.ErrInvalid)
 	}
@@ -129,11 +129,13 @@ func (p *Provider) Decide(ctx context.Context, model string, req decision.Reques
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, ex, fmt.Errorf("%s: reply: %w: %w", p.label, err, otogi.ErrUnavailable)
 	}
-	if r.Answers == nil {
-		return nil, ex, fmt.Errorf("%s: reply has no answers: %w", p.label, otogi.ErrUnavailable)
-	}
 	ex.Model = cmp.Or(r.Model, model)
 	ex.Usage = r.Usage
+	if len(r.Answers) == 0 {
+		// An empty answers object answers nothing, as a missing one does:
+		// the next step is asked, as Gemini's adapter has it.
+		return nil, ex, fmt.Errorf("%s: reply has no answers: %w", p.label, otogi.ErrUnavailable)
+	}
 	answers := make(decision.Answers, len(r.Answers))
 	for id, a := range r.Answers {
 		if a.Noul != nil {
@@ -141,6 +143,19 @@ func (p *Provider) Decide(ctx context.Context, model string, req decision.Reques
 		}
 	}
 	return answers, ex, nil
+}
+
+// jsonText is v as JSON, with characters such as <, >, and & as they are:
+// escaped for HTML, as json.Marshal has them, each takes several tokens
+// for the same meaning.
+func jsonText(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // ListDecisionModels lists the models GET <base>/models gives, by name.

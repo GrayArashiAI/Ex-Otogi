@@ -69,6 +69,30 @@ func TestRequest(t *testing.T) {
 	}
 }
 
+// The state goes with <, >, and & as they are, not escaped for HTML, and is
+// recorded so.
+func TestStateAsItIs(t *testing.T) {
+	var body string
+	p := served(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		_, _ = io.WriteString(w, jevReply)
+	})
+	req := asked()
+	req.State = map[string]any{"history": []map[string]string{{"sender": "Alice", "text": "<b> & c, see https://example.com/?a=1&b=2"}}}
+	_, ex, err := p.Decide(context.Background(), "jev-latest", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"history":[{"sender":"Alice","text":"<b> & c, see https://example.com/?a=1&b=2"}]}`
+	if !strings.Contains(body, `"state":`+want) || strings.Contains(body, `\u00`) {
+		t.Errorf("sent %s, want the state as it is: %s", body, want)
+	}
+	if string(ex.State) != want {
+		t.Errorf("recorded state %s, want %s", ex.State, want)
+	}
+}
+
 // Answers are the probabilities of yes; a question not answered is missing.
 // The exchange has the model that answered, what was sent, the usage, the
 // request's ID, and the reply as it came; questions keep the caller's IDs.
@@ -118,6 +142,7 @@ func TestErrors(t *testing.T) {
 		{name: "500", status: 500, body: `oops`, want: otogi.ErrUnavailable, says: "HTTP 500"},
 		{name: "not JSON", status: 200, body: `<html>`, want: otogi.ErrUnavailable, says: "reply"},
 		{name: "no answers", status: 200, body: `{"model": "jev-1.14.0"}`, want: otogi.ErrUnavailable, says: "no answers"},
+		{name: "empty answers", status: 200, body: `{"model": "jev-1.14.0", "answers": {}}`, want: otogi.ErrUnavailable, says: "no answers"},
 		{name: "answer of the wrong type", status: 200, body: `{"answers": {"wake": {"type": "noul", "noul": "high"}}}`, want: otogi.ErrUnavailable, says: "reply"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
