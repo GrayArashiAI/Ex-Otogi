@@ -60,7 +60,10 @@ type batch struct {
 	// first. For a chime, after the latest message by the pause its sender's
 	// rhythm makes, no later than latest.
 	deadline time.Time
-	changed  chan struct{} // signalled when a message joins
+	// lastAt is when the message to the agent that arrived last did, and
+	// lastDue when it would have the batch answered; zero for a chime's.
+	lastAt, lastDue time.Time
+	changed         chan struct{} // signalled when a message joins
 	// after is the reply running when the batch opened: it waits for it to
 	// end. Nil when none was.
 	after chan struct{}
@@ -329,21 +332,27 @@ func (m *Module) enter(p *profile, en entry, done float64, known bool, r time.Du
 			// agent was called for, waited for from this message. A
 			// message judged with this one may have just had the agent
 			// give up; the call is answered all the same.
-			b.chime, b.first, b.gaveUp, b.still = false, en.at, false, nil
+			b.chime, b.first, b.gaveUp, b.still, b.lastAt = false, en.at, false, nil, time.Time{}
 		}
-		// Messages judged together reach here in no particular order.
+		// Messages judged together reach here in no particular order: the
+		// one that arrived last sets when the batch is due, as its sender
+		// may still be typing, whichever of them enters last.
 		b.entries = append(b.entries, en)
 		if en.at.Before(b.first) {
 			b.first = en.at
 		}
-		b.deadline = minTime(due, b.first.Add(p.waitMax))
+		if !en.at.Before(b.lastAt) {
+			b.lastAt, b.lastDue = en.at, due
+		}
+		b.deadline = minTime(b.lastDue, b.first.Add(p.waitMax))
 		select {
 		case b.changed <- struct{}{}:
 		default:
 		}
 		return nil
 	}
-	b := &batch{key: key, p: p, entries: []entry{en}, first: en.at, deadline: minTime(due, en.at.Add(p.waitMax)), changed: make(chan struct{}, 1), after: w.replying}
+	b := &batch{key: key, p: p, entries: []entry{en}, first: en.at, deadline: minTime(due, en.at.Add(p.waitMax)), lastAt: en.at, lastDue: due,
+		changed: make(chan struct{}, 1), after: w.replying}
 	w.open = b
 	return b
 }
