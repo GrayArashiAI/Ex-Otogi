@@ -118,6 +118,7 @@ func TestErrors(t *testing.T) {
 		{name: "500", status: 500, body: `oops`, want: otogi.ErrUnavailable, says: "HTTP 500"},
 		{name: "not JSON", status: 200, body: `<html>`, want: otogi.ErrUnavailable, says: "reply"},
 		{name: "no answers", status: 200, body: `{"model": "jev-1.14.0"}`, want: otogi.ErrUnavailable, says: "no answers"},
+		{name: "empty answers", status: 200, body: `{"model": "jev-1.14.0", "answers": {}}`, want: otogi.ErrUnavailable, says: "no answers"},
 		{name: "answer of the wrong type", status: 200, body: `{"answers": {"wake": {"type": "noul", "noul": "high"}}}`, want: otogi.ErrUnavailable, says: "reply"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -137,6 +138,23 @@ func TestErrors(t *testing.T) {
 				t.Errorf("exchange = status %d reply %q, want %d %q", ex.Status, ex.Reply, c.status, c.body)
 			}
 		})
+	}
+}
+
+// A reply with no answers keeps the model that answered and the usage in
+// the exchange, for the record of the failure.
+func TestNoAnswersKeepsTheUsage(t *testing.T) {
+	for _, body := range []string{
+		`{"model": "jev-1.14.0", "answers": {}, "usage": {"input_tokens": 300, "output_tokens": 0}}`,
+		`{"model": "jev-1.14.0", "usage": {"input_tokens": 300, "output_tokens": 0}}`,
+	} {
+		p := served(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, body)
+		})
+		_, ex, err := p.Decide(context.Background(), "jev-latest", asked())
+		if !errors.Is(err, otogi.ErrUnavailable) || ex.Model != "jev-1.14.0" || ex.Usage.InputTokens != 300 {
+			t.Errorf("%s: err %v, exchange model %q usage %+v", body, err, ex.Model, ex.Usage)
+		}
 	}
 }
 
