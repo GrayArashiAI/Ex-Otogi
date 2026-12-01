@@ -129,11 +129,13 @@ func (p *Provider) Decide(ctx context.Context, model string, req decision.Reques
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, ex, fmt.Errorf("%s: reply: %w: %w", p.label, err, otogi.ErrUnavailable)
 	}
-	if r.Answers == nil {
-		return nil, ex, fmt.Errorf("%s: reply has no answers: %w", p.label, otogi.ErrUnavailable)
-	}
 	ex.Model = cmp.Or(r.Model, model)
 	ex.Usage = r.Usage
+	if len(r.Answers) == 0 {
+		// An empty answers object answers nothing, as a missing one does:
+		// the next step is asked, as Gemini's adapter has it.
+		return nil, ex, fmt.Errorf("%s: reply has no answers: %w", p.label, otogi.ErrUnavailable)
+	}
 	answers := make(decision.Answers, len(r.Answers))
 	for id, a := range r.Answers {
 		if a.Noul != nil {
