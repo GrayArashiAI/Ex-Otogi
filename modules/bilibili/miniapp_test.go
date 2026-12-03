@@ -177,7 +177,7 @@ func TestMiniappCardLeadsWithLink(t *testing.T) {
 	if !slices.Equal(msg.Roots, []otogi.PartID{"link", "card"}) {
 		t.Fatalf("roots %v", msg.Roots)
 	}
-	leadsWithLink(t, msg, "b23.tv/BV1gm4a6yEor", "https://www.bilibili.com/video/BV1gm4a6yEor")
+	leadsWithLink(t, msg, "b23.tv/BV1gm4a6yEor")
 }
 
 func TestLinkedCardHasNoLink(t *testing.T) {
@@ -208,7 +208,7 @@ func TestMiniappTextCardLeadsWithLink(t *testing.T) {
 			t.Fatal(err)
 		}
 		msg := inv.sent[0]
-		leadsWithLink(t, msg, "b23.tv/BV1gm4a6yEor", "https://www.bilibili.com/video/BV1gm4a6yEor")
+		leadsWithLink(t, msg, "b23.tv/BV1gm4a6yEor")
 		if text := msg.PlainText(); strings.HasSuffix(strings.TrimSpace(text), "BV1gm4a6yEor") {
 			t.Fatalf("%s, shared: the ID again at the end: %q", name, text)
 		}
@@ -226,9 +226,11 @@ func TestMiniappTextCardLeadsWithLink(t *testing.T) {
 }
 
 // leadsWithLink checks that msg's first part is text starting with shown,
-// marked as a link to target: short enough for QQ on a computer to show it
-// narrower than the card under it.
-func leadsWithLink(t *testing.T, msg otogi.Message, shown, target string) {
+// the video's short link as plain text, with nothing marked over it: short
+// enough for QQ on a computer to show it narrower than the card, and text
+// that QQ can send with the card as one message, where QQ and Telegram make
+// it a link themselves (EXO-82).
+func leadsWithLink(t *testing.T, msg otogi.Message, shown string) {
 	t.Helper()
 	var first *otogi.Part
 	for i := range msg.Parts {
@@ -240,9 +242,8 @@ func leadsWithLink(t *testing.T, msg otogi.Message, shown, target string) {
 		t.Fatalf("first part %+v", first)
 	}
 	for _, a := range first.Annotations {
-		if a.Kind == otogi.AnnotationLink && a.Target == target && a.Offset == 0 && a.Length == len(shown) {
-			return
+		if a.Offset < len(shown) {
+			t.Fatalf("%q is marked: %+v", shown, first.Annotations)
 		}
 	}
-	t.Fatalf("no link to %q over %q: %+v", target, shown, first.Annotations)
 }
