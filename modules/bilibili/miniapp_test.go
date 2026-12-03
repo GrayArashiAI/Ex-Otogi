@@ -177,7 +177,7 @@ func TestMiniappCardLeadsWithLink(t *testing.T) {
 	if !slices.Equal(msg.Roots, []otogi.PartID{"link", "card"}) {
 		t.Fatalf("roots %v", msg.Roots)
 	}
-	leadsWithLink(t, msg, "https://www.bilibili.com/video/BV1gm4a6yEor")
+	leadsWithLink(t, msg, "b23.tv/BV1gm4a6yEor", "https://www.bilibili.com/video/BV1gm4a6yEor")
 }
 
 func TestLinkedCardHasNoLink(t *testing.T) {
@@ -208,7 +208,7 @@ func TestMiniappTextCardLeadsWithLink(t *testing.T) {
 			t.Fatal(err)
 		}
 		msg := inv.sent[0]
-		leadsWithLink(t, msg, "https://www.bilibili.com/video/BV1gm4a6yEor")
+		leadsWithLink(t, msg, "b23.tv/BV1gm4a6yEor", "https://www.bilibili.com/video/BV1gm4a6yEor")
 		if text := msg.PlainText(); strings.HasSuffix(strings.TrimSpace(text), "BV1gm4a6yEor") {
 			t.Fatalf("%s, shared: the ID again at the end: %q", name, text)
 		}
@@ -225,9 +225,10 @@ func TestMiniappTextCardLeadsWithLink(t *testing.T) {
 	}
 }
 
-// leadsWithLink checks that msg's first part is text starting with link,
-// marked as a link to it.
-func leadsWithLink(t *testing.T, msg otogi.Message, link string) {
+// leadsWithLink checks that msg's first part is text starting with shown,
+// marked as a link to target: short enough for QQ on a computer to show it
+// narrower than the card under it.
+func leadsWithLink(t *testing.T, msg otogi.Message, shown, target string) {
 	t.Helper()
 	var first *otogi.Part
 	for i := range msg.Parts {
@@ -235,13 +236,13 @@ func leadsWithLink(t *testing.T, msg otogi.Message, link string) {
 			first = &msg.Parts[i]
 		}
 	}
-	if first == nil || first.Kind != otogi.PartText || !strings.HasPrefix(first.Text, link) {
+	if first == nil || first.Kind != otogi.PartText || !strings.HasPrefix(first.Text, shown) {
 		t.Fatalf("first part %+v", first)
 	}
 	for _, a := range first.Annotations {
-		if a.Kind == otogi.AnnotationLink && a.Target == link && a.Offset == 0 && a.Length == len(link) {
+		if a.Kind == otogi.AnnotationLink && a.Target == target && a.Offset == 0 && a.Length == len(shown) {
 			return
 		}
 	}
-	t.Fatalf("no link annotation over %q: %+v", link, first.Annotations)
+	t.Fatalf("no link to %q over %q: %+v", target, shown, first.Annotations)
 }

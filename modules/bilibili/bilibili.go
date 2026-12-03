@@ -226,7 +226,7 @@ func (m *Module) answer(ctx context.Context, e otogi.Event, inv otogi.Invocation
 			payload["bytes"] = len(png)
 			msg = imageMessage(png, "image/png")
 			if f.title != "" {
-				msg = withLink(videoURL(v.BVID), msg)
+				msg = withLink(v.BVID, msg)
 			}
 		}
 	}
@@ -264,11 +264,18 @@ func videoURL(bvid string) string {
 	return "https://www.bilibili.com/video/" + bvid
 }
 
-// withLink puts link before msg, in the same message, as text that links
-// to it.
-func withLink(link string, msg otogi.Message) otogi.Message {
+// writeLink writes a link to video bvid, shown as b23.tv/<bvid>, Bilibili's
+// short address for it, so that QQ on a computer, which shows a card at most
+// about 240 wide, shows the link narrower than the card under it (the full
+// address is about 350).
+func writeLink(t *otogi.RichText, bvid string) {
+	t.Mark(otogi.AnnotationLink, videoURL(bvid), func() { t.Write("b23.tv/" + bvid) })
+}
+
+// withLink puts a link to video bvid before msg, in the same message.
+func withLink(bvid string, msg otogi.Message) otogi.Message {
 	var t otogi.RichText
-	t.Mark(otogi.AnnotationLink, link, func() { t.Write(link) })
+	writeLink(&t, bvid)
 	part := t.Message().Parts[0]
 	part.ID = "link"
 	msg.Parts = append([]otogi.Part{part}, msg.Parts...)
@@ -283,8 +290,7 @@ func withLink(link string, msg otogi.Message) otogi.Message {
 func textCard(v video, cover image, miniapp bool) otogi.Message {
 	var t otogi.RichText
 	if miniapp {
-		link := videoURL(v.BVID)
-		t.Mark(otogi.AnnotationLink, link, func() { t.Write(link) })
+		writeLink(&t, v.BVID)
 		t.Write("\n")
 	}
 	t.Mark(otogi.AnnotationBold, "", func() { t.Write(v.Title) })
