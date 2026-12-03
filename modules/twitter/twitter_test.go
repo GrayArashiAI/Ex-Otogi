@@ -795,3 +795,32 @@ func TestBestVariant(t *testing.T) {
 		}
 	}
 }
+
+// quote: never sends the card and its videos without quoting the message
+// they answer; listed declares the Quotes list.
+func TestCardQuoteSetting(t *testing.T) {
+	t.Parallel()
+	m, err := New(Config{Chrome: chrome(t), Quote: "never"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.api, _ = newClient(t, func(string) (int, string) { return 200, "fx-video.json" })
+	m.render = func(context.Context, card) ([]byte, error) { return []byte("PNG"), nil }
+	_ = m.Start(context.Background(), &host{})
+	e := otogi.Event{Platform: "qq", Conversation: otogi.Conversation{ID: "group:G1"}, SourceID: "m1", Action: otogi.ActionMessageCreated,
+		Message: otogi.TextMessage("x.com/a/status/2118034216503955710")}
+	inv := &invocation{}
+	if err := m.Handle(context.Background(), e, inv); err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.sent) != 2 || inv.sent[0].Relations != nil || inv.sent[1].Relations != nil {
+		t.Fatalf("sent %v %+v, want a card and a video that quote nothing", inv.keys, inv.sent)
+	}
+	listed, err := New(Config{Chrome: chrome(t), Quote: "listed"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lists := listed.Descriptor().Allowlists; len(lists) != 2 || lists[0].Name != list || lists[1].Name != cardimage.QuoteList {
+		t.Fatalf("allowlists %+v, want twitter then quotes", lists)
+	}
+}
