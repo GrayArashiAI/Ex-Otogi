@@ -43,8 +43,7 @@ type Description struct {
 	// verbatim; empty when there is none.
 	Text string
 	// Sticker is the number of the kept sticker the media is, 0 when it is
-	// not one. Summary is then the sticker's text: the operator's note, else
-	// the summary it was kept with.
+	// not one. Summary is then the sticker's description.
 	Sticker int
 	// ID names the media to an agent, for Examine: the first six hex digits
 	// of the digest it is described under. Empty for a kept sticker, which
@@ -98,11 +97,12 @@ const StickersService = "media.stickers"
 type Sticker struct {
 	// ID is the sticker's number; it is never reused.
 	ID int
-	// Kind is what its description said it is; empty when it was not
-	// described.
+	// Kind is what the model said it is when it was kept; empty when it was
+	// not described.
 	Kind Kind
-	// Text is what a list of stickers shows: the operator's note, else the
-	// description's summary.
+	// Text is its description: what agents see of it, the model's sentence
+	// or the text given when it was kept, or what an operator rewrote it
+	// to. Empty when it has none.
 	Text string
 	// Packs are the IDs of the packs it is in, sorted; none when it is in
 	// none.
@@ -149,8 +149,8 @@ const (
 // Stickers gives the stickers operators keep with the media module's
 // /sticker command. It is safe for concurrent use.
 type Stickers interface {
-	// List returns the stickers by number, leaving out those with neither
-	// a note nor a description.
+	// List returns the stickers by number, leaving out those with no
+	// description.
 	List(ctx context.Context) ([]Sticker, error)
 	// Picture returns sticker id's picture as inline media ready to send:
 	// MediaAnimation for a GIF, MediaImage otherwise, with its MediaType and
@@ -165,10 +165,7 @@ const StickerAdminService = "media.stickers.admin"
 
 // KeptSticker is a kept sticker as an operator manages it.
 type KeptSticker struct {
-	Sticker // ID, Kind, Text, and Packs, as Stickers gives them
-	// Summary is what its description said when it was kept; Note, the
-	// operator's note.
-	Summary, Note string
+	Sticker // ID, Kind, Text (its description), and Packs, as Stickers gives them
 	// MediaType is image/png, image/jpeg, image/gif, or image/webp; Size,
 	// its bytes.
 	MediaType string
@@ -197,21 +194,23 @@ func (e *StickerRefusal) Error() string { return "media: sticker not kept: " + e
 // (media.sticker, media.sticker_pack), by the given actor and on no event.
 // It is safe for concurrent use.
 type StickerAdmin interface {
-	// All returns every kept sticker by number, those with neither a note
-	// nor a description included, and every pack by ID.
+	// All returns every kept sticker by number, those with no description
+	// included, and every pack by ID.
 	All(ctx context.Context) ([]KeptSticker, []StickerPack, error)
 	// Picture is Stickers.Picture.
 	Picture(ctx context.Context, id int) (otogi.Media, Sticker, error)
-	// Keep keeps data, with no note, describing it first as /sticker add
-	// does, waiting for the description at most 30 seconds, and puts it in
+	// Keep keeps data, describing it first as /sticker add does, waiting for
+	// the description at most 30 seconds, its description the model's
+	// sentence (none when it could not be described), and puts it in
 	// pack unless pack is empty. A picture not kept fails with
 	// *StickerRefusal. One kept already is refused when pack is empty, and
 	// otherwise put in pack, existing then. A pack that is not there fails
 	// with ErrNoPack, before the picture is described.
 	Keep(ctx context.Context, data []byte, pack, by string) (st KeptSticker, existing bool, err error)
-	// SetNote sets sticker id's note; an empty note clears it. It fails with
-	// ErrNoSticker when there is no such sticker.
-	SetNote(ctx context.Context, id int, note, by string) (KeptSticker, error)
+	// Describe sets sticker id's description; an empty one clears it, and
+	// agents then do not see the sticker. It fails with ErrNoSticker when
+	// there is no such sticker.
+	Describe(ctx context.Context, id int, description, by string) (KeptSticker, error)
 	// Remove removes sticker id, from its packs too; its number is not used
 	// again. It fails with ErrNoSticker when there is no such sticker.
 	Remove(ctx context.Context, id int, by string) error

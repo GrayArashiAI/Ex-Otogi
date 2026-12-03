@@ -174,30 +174,22 @@ type sticker struct {
 	Bytes     []byte
 	Size      int64
 	Kind      contract.Kind
-	Summary   string
-	Note      string
-	AddedBy   string
-	AddedAt   time.Time
-	Packs     []string
+	// Description is what agents see of it; empty, they do not see it.
+	Description string
+	AddedBy     string
+	AddedAt     time.Time
+	Packs       []string
 }
 
 // kept is st as an operator manages it.
 func (st sticker) kept() contract.KeptSticker {
-	return contract.KeptSticker{Sticker: st.listed(), Summary: st.Summary, Note: st.Note,
+	return contract.KeptSticker{Sticker: st.listed(),
 		MediaType: st.MediaType, Size: st.Size, SHA256: st.SHA256, AddedBy: st.AddedBy, AddedAt: st.AddedAt}
 }
 
 // listed is st as the stickers service gives it.
 func (st sticker) listed() contract.Sticker {
-	return contract.Sticker{ID: st.ID, Kind: st.Kind, Text: st.text(), Packs: st.Packs}
-}
-
-// text is what the sticker shows in a list: its note, else its summary.
-func (st sticker) text() string {
-	if st.Note != "" {
-		return st.Note
-	}
-	return st.Summary
+	return contract.Sticker{ID: st.ID, Kind: st.Kind, Text: st.Description, Packs: st.Packs}
 }
 
 // addSticker keeps st, added by by at now, with the MD5 of its bytes, and
@@ -218,10 +210,10 @@ func (s *store) addSticker(ctx context.Context, st sticker, pack, by string, now
 		}
 	}
 	sum := md5.Sum(st.Bytes)
-	res, err := tx.ExecContext(ctx, `INSERT INTO stickers (sha256, md5, media_type, bytes, kind, summary, note, added_by, added_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	res, err := tx.ExecContext(ctx, `INSERT INTO stickers (sha256, md5, media_type, bytes, kind, description, added_by, added_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (sha256) DO NOTHING`,
-		st.SHA256, sum[:], st.MediaType, st.Bytes, string(st.Kind), st.Summary, st.Note, by, now.UnixMilli())
+		st.SHA256, sum[:], st.MediaType, st.Bytes, string(st.Kind), st.Description, by, now.UnixMilli())
 	if err != nil {
 		return 0, false, false, fmt.Errorf("media store: keep sticker: %w", err)
 	}
@@ -253,8 +245,8 @@ func (s *store) addSticker(ctx context.Context, st sticker, pack, by string, now
 
 // stickerQueries find a kept sticker by a key's digest, by algorithm.
 var stickerQueries = map[string]string{
-	"sha256": `SELECT id, kind, summary, note FROM stickers WHERE sha256 = ?`,
-	"md5":    `SELECT id, kind, summary, note FROM stickers WHERE md5 = ?`,
+	"sha256": `SELECT id, kind, description FROM stickers WHERE sha256 = ?`,
+	"md5":    `SELECT id, kind, description FROM stickers WHERE md5 = ?`,
 }
 
 // stickerByKey returns the kept sticker whose SHA-256 or MD5 is k, without
@@ -266,7 +258,7 @@ func (s *store) stickerByKey(ctx context.Context, k key) (sticker, bool, error) 
 	}
 	var st sticker
 	var kind string
-	err := s.db.QueryRowContext(ctx, query, k.Digest).Scan(&st.ID, &kind, &st.Summary, &st.Note)
+	err := s.db.QueryRowContext(ctx, query, k.Digest).Scan(&st.ID, &kind, &st.Description)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sticker{}, false, nil
 	}
@@ -292,7 +284,7 @@ func (s *store) stickerByDigest(ctx context.Context, sum []byte) (int, bool, err
 
 // stickers returns the kept stickers by number, without their bytes.
 func (s *store) stickers(ctx context.Context) ([]sticker, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, sha256, media_type, length(bytes), kind, summary, note, added_by, added_at FROM stickers ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, sha256, media_type, length(bytes), kind, description, added_by, added_at FROM stickers ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("media store: list stickers: %w", err)
 	}
@@ -302,7 +294,7 @@ func (s *store) stickers(ctx context.Context) ([]sticker, error) {
 		var st sticker
 		var kind string
 		var at int64
-		if err := rows.Scan(&st.ID, &st.SHA256, &st.MediaType, &st.Size, &kind, &st.Summary, &st.Note, &st.AddedBy, &at); err != nil {
+		if err := rows.Scan(&st.ID, &st.SHA256, &st.MediaType, &st.Size, &kind, &st.Description, &st.AddedBy, &at); err != nil {
 			return nil, fmt.Errorf("media store: list stickers: %w", err)
 		}
 		st.Kind, st.AddedAt = contract.Kind(kind), time.UnixMilli(at)
@@ -362,8 +354,8 @@ func (s *store) memberships(ctx context.Context) (map[int][]string, error) {
 func (s *store) stickerPicture(ctx context.Context, id int) (sticker, bool, error) {
 	st := sticker{ID: id}
 	var kind string
-	err := s.db.QueryRowContext(ctx, `SELECT sha256, media_type, bytes, kind, summary, note FROM stickers WHERE id = ?`, id).
-		Scan(&st.SHA256, &st.MediaType, &st.Bytes, &kind, &st.Summary, &st.Note)
+	err := s.db.QueryRowContext(ctx, `SELECT sha256, media_type, bytes, kind, description FROM stickers WHERE id = ?`, id).
+		Scan(&st.SHA256, &st.MediaType, &st.Bytes, &kind, &st.Description)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sticker{}, false, nil
 	}
@@ -374,18 +366,19 @@ func (s *store) stickerPicture(ctx context.Context, id int) (sticker, bool, erro
 	return st, true, nil
 }
 
-// setStickerNote sets sticker id's note and returns the sticker.
-func (s *store) setStickerNote(ctx context.Context, id int, note string) (sticker, bool, error) {
+// setStickerDescription sets sticker id's description and returns the
+// sticker.
+func (s *store) setStickerDescription(ctx context.Context, id int, description string) (sticker, bool, error) {
 	st := sticker{ID: id}
 	var kind string
 	var at int64
-	err := s.db.QueryRowContext(ctx, `UPDATE stickers SET note = ? WHERE id = ? RETURNING sha256, media_type, length(bytes), kind, summary, note, added_by, added_at`, note, id).
-		Scan(&st.SHA256, &st.MediaType, &st.Size, &kind, &st.Summary, &st.Note, &st.AddedBy, &at)
+	err := s.db.QueryRowContext(ctx, `UPDATE stickers SET description = ? WHERE id = ? RETURNING sha256, media_type, length(bytes), kind, description, added_by, added_at`, description, id).
+		Scan(&st.SHA256, &st.MediaType, &st.Size, &kind, &st.Description, &st.AddedBy, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sticker{}, false, nil
 	}
 	if err != nil {
-		return sticker{}, false, fmt.Errorf("media store: note sticker: %w", err)
+		return sticker{}, false, fmt.Errorf("media store: describe sticker: %w", err)
 	}
 	st.Kind, st.AddedAt = contract.Kind(kind), time.UnixMilli(at)
 	return st, true, nil
@@ -395,8 +388,8 @@ func (s *store) setStickerNote(ctx context.Context, id int, note string) (sticke
 func (s *store) removeSticker(ctx context.Context, id int) (sticker, bool, error) {
 	st := sticker{ID: id}
 	var kind string
-	err := s.db.QueryRowContext(ctx, `DELETE FROM stickers WHERE id = ? RETURNING sha256, media_type, length(bytes), kind, summary, note`, id).
-		Scan(&st.SHA256, &st.MediaType, &st.Size, &kind, &st.Summary, &st.Note)
+	err := s.db.QueryRowContext(ctx, `DELETE FROM stickers WHERE id = ? RETURNING sha256, media_type, length(bytes), kind, description`, id).
+		Scan(&st.SHA256, &st.MediaType, &st.Size, &kind, &st.Description)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sticker{}, false, nil
 	}

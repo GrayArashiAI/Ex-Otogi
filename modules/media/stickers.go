@@ -1,6 +1,7 @@
 package media
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -33,9 +34,9 @@ const (
 	// recentMedia is how long a message's media is kept for /sticker add
 	// replying to it: QQ's media URLs last about an hour.
 	recentMedia = 2 * time.Hour
-	// describeSticker is how long adding a sticker waits for its
+	// stickerDescribeWait is how long adding a sticker waits for its
 	// description.
-	describeSticker = 30 * time.Second
+	stickerDescribeWait = 30 * time.Second
 )
 
 // stickerTypes are the picture types kept, by content, each kept and sent
@@ -48,7 +49,7 @@ const (
 // not be known by its MD5.
 var stickerTypes = []string{"image/png", "image/jpeg", "image/gif", "image/webp"}
 
-const stickerUsage = "Usage: /sticker add [note] (replying to a picture, or with one) | list | note <n> [note] | remove <n>"
+const stickerUsage = "Usage: /sticker add [description] (replying to a picture, or with one) | list | describe <n> [description] | remove <n>"
 
 // runSticker runs /sticker and replies with how it went.
 func (m *Module) runSticker(ctx context.Context, e otogi.Event, inv otogi.Invocation) error {
@@ -76,7 +77,7 @@ func (m *Module) sticker(ctx context.Context, e otogi.Event, inv otogi.Invocatio
 		return m.addStickers(ctx, e, inv, after(e.Command.Args, 1))
 	case "list":
 		return m.listStickers(ctx)
-	case "note", "remove":
+	case "describe", "remove":
 		if len(argv) < 2 {
 			return stickerUsage, nil
 		}
@@ -84,8 +85,8 @@ func (m *Module) sticker(ctx context.Context, e otogi.Event, inv otogi.Invocatio
 		if err != nil {
 			return stickerUsage, nil
 		}
-		if strings.ToLower(argv[0]) == "note" {
-			return m.noteSticker(ctx, e, id, after(e.Command.Args, 2))
+		if strings.ToLower(argv[0]) == "describe" {
+			return m.describeSticker(ctx, e, id, after(e.Command.Args, 2))
 		}
 		return m.removeSticker(ctx, e, id)
 	}
@@ -106,8 +107,8 @@ func after(args string, n int) string {
 }
 
 // addStickers keeps the pictures of e's message, or of the message it
-// replies to, with note.
-func (m *Module) addStickers(ctx context.Context, e otogi.Event, inv otogi.Invocation, note string) (string, error) {
+// replies to, with description unless it is empty.
+func (m *Module) addStickers(ctx context.Context, e otogi.Event, inv otogi.Invocation, description string) (string, error) {
 	media := mediaOf(e.Message)
 	if len(media) == 0 {
 		target, ok := replyTarget(e.Message)
@@ -126,15 +127,15 @@ func (m *Module) addStickers(ctx context.Context, e otogi.Event, inv otogi.Invoc
 	var lines []string
 	var errs []error
 	for _, md := range media {
-		line, err := m.addSticker(ctx, e, inv, md, note)
+		line, err := m.addSticker(ctx, e, inv, md, description)
 		lines = append(lines, line)
 		errs = append(errs, err)
 	}
 	return strings.Join(lines, "\n"), errors.Join(errs...)
 }
 
-// addSticker keeps one picture, md, with note.
-func (m *Module) addSticker(ctx context.Context, e otogi.Event, inv otogi.Invocation, md otogi.Media, note string) (string, error) {
+// addSticker keeps one picture, md, with description unless it is empty.
+func (m *Module) addSticker(ctx context.Context, e otogi.Event, inv otogi.Invocation, md otogi.Media, description string) (string, error) {
 	if md.ByteSize > maxStickerBytes {
 		return m.refused(ctx, &e, map[string]any{"action": "add", "by": e.ActorKey(), "bytes": md.ByteSize}, tooLarge(md.ByteSize)), nil
 	}
@@ -146,17 +147,17 @@ func (m *Module) addSticker(ctx context.Context, e otogi.Event, inv otogi.Invoca
 			return m.refused(ctx, &e, payload, &contract.StickerRefusal{Reason: "gone", Message: "Couldn't fetch that picture any more; send it again and add it right away."}), nil
 		}
 	}
-	st, _, err := m.keepSticker(ctx, md, data, note, "", e.ActorKey(), &e)
+	st, _, err := m.keepSticker(ctx, md, data, description, "", e.ActorKey(), &e)
 	var refusal *contract.StickerRefusal
 	switch {
 	case errors.As(err, &refusal):
 		return refusal.Message, nil
 	case err != nil:
 		return "", err
-	case st.text() == "":
-		return fmt.Sprintf("Kept as sticker %d, but it has no description; give it a note with /sticker note %d <note> so agents can use it.", st.ID, st.ID), nil
+	case st.Description == "":
+		return fmt.Sprintf("Kept as sticker %d, but it has no description; give it one with /sticker describe %d <description> so agents can use it.", st.ID, st.ID), nil
 	}
-	return fmt.Sprintf("Kept as sticker %d: %s", st.ID, st.text()), nil
+	return fmt.Sprintf("Kept as sticker %d: %s", st.ID, st.Description), nil
 }
 
 // tooLarge refuses a picture of size bytes.
@@ -174,16 +175,18 @@ func (m *Module) refused(ctx context.Context, e *otogi.Event, payload map[string
 	return r.Message
 }
 
-// keepSticker keeps data, a picture, with note, and puts it in pack unless
-// pack is empty: what /sticker add and the management plane share, the
-// checks, the description, and the record. by is who keeps it; e is the
-// command's event, nil from the management plane; md is what the message
-// said of the picture, which may name a description kept already. A
-// picture not kept is a *contract.StickerRefusal, recorded. One kept
-// already is refused when pack is empty, and otherwise put in pack and
-// returned with existing; a pack that is not there is contract.ErrNoPack,
-// found before the picture is described.
-func (m *Module) keepSticker(ctx context.Context, md otogi.Media, data []byte, note, pack, by string, e *otogi.Event) (st sticker, existing bool, err error) {
+// keepSticker keeps data, a picture, and puts it in pack unless pack is
+// empty: what /sticker add and the management plane share, the checks, the
+// description, and the record. Its description is description, else the
+// summary of the picture's description; the picture is described either way,
+// for its kind. by is who keeps it; e is the command's event, nil from the
+// management plane; md is what the message said of the picture, which may
+// name a description kept already. A picture not kept is a
+// *contract.StickerRefusal, recorded. One kept already is refused when pack
+// is empty, and otherwise put in pack and returned with existing; a pack
+// that is not there is contract.ErrNoPack, found before the picture is
+// described.
+func (m *Module) keepSticker(ctx context.Context, md otogi.Media, data []byte, description, pack, by string, e *otogi.Event) (st sticker, existing bool, err error) {
 	payload := map[string]any{"action": "add", "by": by}
 	if pack != "" {
 		payload["pack"] = pack
@@ -253,7 +256,7 @@ func (m *Module) keepSticker(ctx context.Context, md otogi.Media, data []byte, n
 		return sticker{}, false, err
 	}
 	now := m.now()
-	st = sticker{SHA256: sum[:], MediaType: mediaType, Bytes: data, Size: int64(len(data)), Kind: d.Kind, Summary: d.Summary, Note: note, AddedBy: by, AddedAt: now}
+	st = sticker{SHA256: sum[:], MediaType: mediaType, Bytes: data, Size: int64(len(data)), Kind: d.Kind, Description: cmp.Or(description, d.Summary), AddedBy: by, AddedAt: now}
 	// The same picture kept twice at once: the second finds the first here.
 	id, existed, joined, err := m.store.addSticker(ctx, st, pack, by, now)
 	switch {
@@ -274,14 +277,14 @@ func (m *Module) keepSticker(ctx context.Context, md otogi.Media, data []byte, n
 	if pack != "" {
 		st.Packs = []string{pack}
 	}
-	payload["id"], payload["kind"], payload["text"], payload["media_type"] = id, st.Kind, st.text(), mediaType
+	payload["id"], payload["kind"], payload["description"], payload["media_type"] = id, st.Kind, st.Description, mediaType
 	m.recordSticker(ctx, e, "ok", payload)
 	return st, false, nil
 }
 
 // stickerDescription returns the description of a picture being kept: the
 // one kept for md or its bytes, else one made now, waiting at most
-// describeSticker. A picture that is not described has an empty
+// stickerDescribeWait. A picture that is not described has an empty
 // description; only storage errors are returned.
 func (m *Module) stickerDescription(ctx context.Context, from string, md otogi.Media, data, sum []byte) (contract.Description, error) {
 	k, src := mediaKey(md)
@@ -310,7 +313,7 @@ func (m *Module) stickerDescription(ctx context.Context, from string, md otogi.M
 	if err != nil {
 		return contract.Description{}, nil
 	}
-	dctx, cancel := context.WithTimeout(ctx, describeSticker)
+	dctx, cancel := context.WithTimeout(ctx, stickerDescribeWait)
 	defer cancel()
 	d, model, err := m.describe(dctx, from, k, p, len(data))
 	if err != nil {
@@ -334,12 +337,12 @@ func (m *Module) listStickers(ctx context.Context) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d kept, %.1f MiB:", len(all), float64(total)/(1<<20))
 	for _, st := range all[:min(len(all), listedStickers)] {
-		kind, text := string(st.Kind), st.text()
+		kind, text := string(st.Kind), st.Description
 		if kind == "" {
 			kind = "-"
 		}
 		if text == "" {
-			text = "(no description; agents don't see it until it has a note)"
+			text = "(no description; agents don't see it until it has one)"
 		}
 		fmt.Fprintf(&b, "\n%d. [%s] %s", st.ID, kind, text)
 	}
@@ -349,17 +352,17 @@ func (m *Module) listStickers(ctx context.Context) (string, error) {
 	return b.String(), nil
 }
 
-func (m *Module) noteSticker(ctx context.Context, e otogi.Event, id int, note string) (string, error) {
-	st, err := m.setNote(ctx, id, note, e.ActorKey(), &e)
+func (m *Module) describeSticker(ctx context.Context, e otogi.Event, id int, description string) (string, error) {
+	st, err := m.setDescription(ctx, id, description, e.ActorKey(), &e)
 	switch {
 	case errors.Is(err, contract.ErrNoSticker):
 		return fmt.Sprintf("There is no sticker %d.", id), nil
 	case err != nil:
 		return "", err
-	case st.text() == "":
-		return fmt.Sprintf("Sticker %d has no note or description now; agents don't see it.", id), nil
+	case st.Description == "":
+		return fmt.Sprintf("Sticker %d has no description now; agents don't see it.", id), nil
 	}
-	return fmt.Sprintf("Sticker %d now shows: %s", id, st.text()), nil
+	return fmt.Sprintf("Sticker %d now shows: %s", id, st.Description), nil
 }
 
 func (m *Module) removeSticker(ctx context.Context, e otogi.Event, id int) (string, error) {
@@ -373,16 +376,17 @@ func (m *Module) removeSticker(ctx context.Context, e otogi.Event, id int) (stri
 	return fmt.Sprintf("Removed sticker %d.", id), nil
 }
 
-// setNote sets sticker id's note, by by, on e when a command did it.
-func (m *Module) setNote(ctx context.Context, id int, note, by string, e *otogi.Event) (sticker, error) {
-	st, ok, err := m.store.setStickerNote(ctx, id, note)
+// setDescription sets sticker id's description, by by, on e when a command
+// did it.
+func (m *Module) setDescription(ctx context.Context, id int, description, by string, e *otogi.Event) (sticker, error) {
+	st, ok, err := m.store.setStickerDescription(ctx, id, description)
 	switch {
 	case err != nil:
 		return sticker{}, err
 	case !ok:
 		return sticker{}, contract.ErrNoSticker
 	}
-	m.recordSticker(ctx, e, "ok", stickerPayload("note", st, by))
+	m.recordSticker(ctx, e, "ok", stickerPayload("describe", st, by))
 	return st, nil
 }
 
@@ -422,7 +426,7 @@ func replyTarget(msg otogi.Message) (otogi.EventRef, bool) {
 // stickers is the stickers service: the module's stickers for agents.
 type stickers struct{ m *Module }
 
-// List returns the stickers that have a note or a description.
+// List returns the stickers that have a description.
 func (s stickers) List(ctx context.Context) ([]contract.Sticker, error) {
 	all, err := s.m.store.stickers(ctx)
 	if err != nil {
@@ -430,7 +434,7 @@ func (s stickers) List(ctx context.Context) ([]contract.Sticker, error) {
 	}
 	var out []contract.Sticker
 	for _, st := range all {
-		if st.text() != "" {
+		if st.Description != "" {
 			out = append(out, st.listed())
 		}
 	}
@@ -484,7 +488,7 @@ func (s stickerAdmin) Picture(ctx context.Context, id int) (otogi.Media, contrac
 	return stickers(s).Picture(ctx, id)
 }
 
-// Keep keeps data with no note, in pack unless it is empty.
+// Keep keeps data with the model's description, in pack unless it is empty.
 func (s stickerAdmin) Keep(ctx context.Context, data []byte, pack, by string) (contract.KeptSticker, bool, error) {
 	md := otogi.Media{ByteSize: int64(len(data)), Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: data}}
 	st, existing, err := s.m.keepSticker(ctx, md, data, "", pack, by, nil)
@@ -494,9 +498,9 @@ func (s stickerAdmin) Keep(ctx context.Context, data []byte, pack, by string) (c
 	return st.kept(), existing, nil
 }
 
-// SetNote sets sticker id's note.
-func (s stickerAdmin) SetNote(ctx context.Context, id int, note, by string) (contract.KeptSticker, error) {
-	if _, err := s.m.setNote(ctx, id, note, by, nil); err != nil {
+// Describe sets sticker id's description.
+func (s stickerAdmin) Describe(ctx context.Context, id int, description, by string) (contract.KeptSticker, error) {
+	if _, err := s.m.setDescription(ctx, id, description, by, nil); err != nil {
 		return contract.KeptSticker{}, err
 	}
 	st, ok, err := s.m.store.sticker(ctx, id)

@@ -13,7 +13,7 @@ export const stickersQuery = queryOptions({
  * a number, so the browser keeps it. */
 export const pictureURL = (id: number) => `/api/modules/media/stickers/${id}/picture`;
 
-/** uploadSticker keeps a picture as a sticker, with no note, in pack unless
+/** uploadSticker keeps a picture as a sticker, with the model's description, in pack unless
  * it is empty. A picture kept already comes back existing when it is put in
  * pack. A refusal is an ApiError whose message is what /sticker add
  * answers. */
@@ -28,8 +28,8 @@ export const uploadSticker = (file: Blob, pack: string) =>
     }),
   );
 
-export const noteSticker = (id: number, note: string) =>
-  data(api.PATCH("/api/modules/media/stickers/{id}", { params: { path: { id } }, body: { note } }));
+export const describeSticker = (id: number, description: string) =>
+  data(api.PATCH("/api/modules/media/stickers/{id}", { params: { path: { id } }, body: { description } }));
 
 export const removeSticker = (id: number) =>
   data(api.DELETE("/api/modules/media/stickers/{id}", { params: { path: { id } } }));

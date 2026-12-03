@@ -59,11 +59,11 @@ func (f *fakeStickers) Keep(_ context.Context, data []byte, pack, by string) (me
 	return st, false, nil
 }
 
-func (f *fakeStickers) SetNote(_ context.Context, id int, note, by string) (media.KeptSticker, error) {
-	f.by = append(f.by, "note "+by)
+func (f *fakeStickers) Describe(_ context.Context, id int, description, by string) (media.KeptSticker, error) {
+	f.by = append(f.by, "describe "+by)
 	for i, st := range f.kept {
 		if st.ID == id {
-			f.kept[i].Note, f.kept[i].Text = note, note
+			f.kept[i].Text = description
 			return f.kept[i], nil
 		}
 	}
@@ -139,7 +139,7 @@ func (f *fakeStickers) member(pack string, id int) error {
 // The sticker routes answer for the running media module, and 503 while it
 // is not running; refusals keep /sticker add's words and name the reason.
 func TestStickerRoutes(t *testing.T) {
-	fake := &fakeStickers{kept: []media.KeptSticker{{Sticker: media.Sticker{ID: 3, Kind: media.KindMeme, Text: "摸头", Packs: []string{"eku"}}, Summary: "一只猫", Note: "摸头",
+	fake := &fakeStickers{kept: []media.KeptSticker{{Sticker: media.Sticker{ID: 3, Kind: media.KindMeme, Text: "摸头", Packs: []string{"eku"}},
 		MediaType: "image/gif", Size: 6, SHA256: []byte{0xab, 0xcd}, AddedBy: "qq:user:U1", AddedAt: time.Unix(1000, 0).UTC()}},
 		packs: []media.StickerPack{{ID: "eku", Title: "Eku", Stickers: []int{3}}}}
 	running := true
@@ -166,7 +166,7 @@ func TestStickerRoutes(t *testing.T) {
 		code               int
 		contains           string
 	}{
-		{"GET", "/api/modules/media/stickers", "", 200, `{"stickers":[{"id":3,"kind":"meme","text":"摸头","summary":"一只猫","note":"摸头","media_type":"image/gif","bytes":6,"sha256":"abcd","packs":["eku"],"added_by":"qq:user:U1","added_at":"1970-01-01T00:16:40Z"}],"packs":[{"id":"eku","title":"Eku","description":"","stickers":[3]}]}`},
+		{"GET", "/api/modules/media/stickers", "", 200, `{"stickers":[{"id":3,"kind":"meme","description":"摸头","media_type":"image/gif","bytes":6,"sha256":"abcd","packs":["eku"],"added_by":"qq:user:U1","added_at":"1970-01-01T00:16:40Z"}],"packs":[{"id":"eku","title":"Eku","description":"","stickers":[3]}]}`},
 		{"GET", "/api/modules/media/stickers/9/picture", "", 404, "there is no sticker 9"},
 		{"POST", "/api/modules/media/stickers", "again", 409, `"detail":"Already kept as sticker 3."`},
 		{"POST", "/api/modules/media/stickers", "again", 409, `"message":"already kept","location":"body","value":3`},
@@ -175,8 +175,8 @@ func TestStickerRoutes(t *testing.T) {
 		{"POST", "/api/modules/media/stickers?pack=nope", "\x89PNG", 404, "no such sticker pack"},
 		{"POST", "/api/modules/media/stickers", "text", 422, `"message":"not png, jpeg, gif, or webp"`},
 		{"POST", "/api/modules/media/stickers", "\x89PNG", 201, `"id":4`},
-		{"PATCH", "/api/modules/media/stickers/3", `{"note":"安慰"}`, 200, `"note":"安慰"`},
-		{"PATCH", "/api/modules/media/stickers/9", `{"note":"x"}`, 404, "there is no sticker 9"},
+		{"PATCH", "/api/modules/media/stickers/3", `{"description":"安慰"}`, 200, `"description":"安慰"`},
+		{"PATCH", "/api/modules/media/stickers/9", `{"description":"x"}`, 404, "there is no sticker 9"},
 		{"DELETE", "/api/modules/media/stickers/4", "", 204, ""},
 		{"DELETE", "/api/modules/media/stickers/4", "", 404, "there is no sticker 4"},
 
@@ -204,7 +204,7 @@ func TestStickerRoutes(t *testing.T) {
 		}
 	}
 	want := "keep  management API, keep  management API, keep eku management API, keep eku management API, keep nope management API, keep  management API, keep  management API, " +
-		"note management API, note management API, remove management API, remove management API, " +
+		"describe management API, describe management API, remove management API, remove management API, " +
 		"make management API, make management API, make management API, edit management API, edit management API, " +
 		"pack management API, pack management API, pack management API, unpack management API, " +
 		"remove pack remove management API, remove pack keep management API, remove pack keep management API"

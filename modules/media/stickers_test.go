@@ -7,11 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"io/fs"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/pressly/goose/v3"
+
+	"github.com/TundraWork/Ex-Otogi/internal/adapter/modulestore"
 	contract "github.com/TundraWork/Ex-Otogi/pkg/media"
 	"github.com/TundraWork/Ex-Otogi/pkg/otogi"
 )
@@ -304,7 +308,7 @@ func TestStickersUnlimited(t *testing.T) {
 	for i := range listedStickers + 1 {
 		pic := []byte(fmt.Sprintf("sticker %d", i))
 		sum := sha256.Sum256(pic)
-		if _, _, _, err := h.m.store.addSticker(ctx, sticker{SHA256: sum[:], MediaType: "image/png", Bytes: pic, Note: fmt.Sprint("n", i)}, "", "qq:U1", time.Now()); err != nil {
+		if _, _, _, err := h.m.store.addSticker(ctx, sticker{SHA256: sum[:], MediaType: "image/png", Bytes: pic, Description: fmt.Sprint("n", i)}, "", "qq:U1", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -318,19 +322,11 @@ func TestStickersUnlimited(t *testing.T) {
 	}
 }
 
-func TestStickerNoteAndRemove(t *testing.T) {
+func TestStickerRemove(t *testing.T) {
 	h := newHarness(t, 1)
 	h.steps[0].answers = []answer{says(picture), says(picture)}
 	png := pngOf(t, color.Black)
 	h.sticker(stickerCall{args: "add", media: []otogi.Media{h.image("https://qq/1", png)}})
-
-	wantPrefix(t, h.sticker(stickerCall{args: "note 1 摸头 安慰"}), "Sticker 1 now shows: 摸头 安慰")
-	if all := h.list(); len(all) != 1 || all[0].Text != "摸头 安慰" {
-		t.Fatalf("List = %+v", all)
-	}
-	wantPrefix(t, h.sticker(stickerCall{args: "note 1"}), "Sticker 1 now shows: 一只猫")
-	wantPrefix(t, h.sticker(stickerCall{args: "list"}), "1 kept, 0.0 MiB:")
-	wantPrefix(t, h.sticker(stickerCall{args: "note 7 x"}), "There is no sticker 7.")
 
 	wantPrefix(t, h.sticker(stickerCall{args: "remove 1"}), "Removed sticker 1.")
 	if _, _, err := h.picture(1); !errors.Is(err, contract.ErrNoSticker) {
@@ -343,18 +339,64 @@ func TestStickerNoteAndRemove(t *testing.T) {
 	wantPrefix(t, h.sticker(stickerCall{args: "add", media: []otogi.Media{h.image("https://qq/1", png)}}), "Kept as sticker 2")
 }
 
+// The text given with /sticker add is the sticker's description, the kind
+// still the model's; without text, the description is the model's sentence.
+func TestAddWithDescription(t *testing.T) {
+	h := newHarness(t, 1)
+	h.steps[0].answers = []answer{says(picture), says(picture)}
+	wantPrefix(t, h.sticker(stickerCall{args: "add 摸头", media: []otogi.Media{h.image("https://qq/1", pngOf(t, color.Black))}}), "Kept as sticker 1: 摸头")
+	wantPrefix(t, h.sticker(stickerCall{args: "add", media: []otogi.Media{h.image("https://qq/2", pngOf(t, color.White))}}), "Kept as sticker 2: 一只猫 在笑")
+	all, _, err := h.admin().All(context.Background())
+	if err != nil || len(all) != 2 || all[0].Text != "摸头" || all[0].Kind != contract.KindMeme || all[1].Text != "一只猫 在笑" || all[1].Kind != contract.KindMeme {
+		t.Fatalf("All = %+v, %v", all, err)
+	}
+	if p := h.host.last("media.sticker"); p["description"] != "一只猫 在笑" {
+		t.Fatalf("media.sticker = %v", p)
+	}
+}
+
+// /sticker describe rewrites a sticker's one description, which applies
+// wherever the sticker is known; cleared, the sticker has none, and agents
+// do not see it.
+func TestDescribeApplies(t *testing.T) {
+	h := newHarness(t, 1)
+	h.steps[0].answers = []answer{says(picture)}
+	md := h.image("https://qq/1", pngOf(t, color.Black))
+	h.sticker(stickerCall{args: "add", media: []otogi.Media{md}})
+
+	wantPrefix(t, h.sticker(stickerCall{args: "describe 1 摸头 安慰"}), "Sticker 1 now shows: 摸头 安慰")
+	if all := h.list(); len(all) != 1 || all[0].Text != "摸头 安慰" {
+		t.Fatalf("List = %+v", all)
+	}
+	if d, ok := h.lookup(md); !ok || d.Sticker != 1 || d.Summary != "摸头 安慰" {
+		t.Fatalf("Lookup = %+v, %v", d, ok)
+	}
+	if p := h.host.last("media.sticker"); p["action"] != "describe" || p["description"] != "摸头 安慰" {
+		t.Fatalf("media.sticker = %v", p)
+	}
+
+	wantPrefix(t, h.sticker(stickerCall{args: "describe 1"}), "Sticker 1 has no description now; agents don't see it.")
+	if all := h.list(); len(all) != 0 {
+		t.Fatalf("List = %+v; a sticker with no description is left out", all)
+	}
+	if got := h.sticker(stickerCall{args: "list"}); !strings.Contains(got, "1. [meme] (no description") {
+		t.Fatalf("list = %q", got)
+	}
+	wantPrefix(t, h.sticker(stickerCall{args: "describe 7 x"}), "There is no sticker 7.")
+}
+
 func TestStickerWithoutDescription(t *testing.T) {
 	h := newHarness(t, 1)
 	h.steps[0].answers = []answer{{err: errors.New("down")}}
 	md := h.image("https://qq/1", pngOf(t, color.Black))
 	wantPrefix(t, h.sticker(stickerCall{args: "add", media: []otogi.Media{md}}), "Kept as sticker 1, but it has no description")
 	if all := h.list(); len(all) != 0 {
-		t.Fatalf("List = %+v; a sticker with neither a note nor a description is left out", all)
+		t.Fatalf("List = %+v; a sticker with no description is left out", all)
 	}
 	if got := h.sticker(stickerCall{args: "list"}); !strings.Contains(got, "1. [-] (no description") {
 		t.Fatalf("list = %q", got)
 	}
-	h.sticker(stickerCall{args: "note 1 摸头"})
+	h.sticker(stickerCall{args: "describe 1 摸头"})
 	if all := h.list(); len(all) != 1 || all[0].Text != "摸头" || all[0].Kind != "" {
 		t.Fatalf("List = %+v", all)
 	}
@@ -373,6 +415,42 @@ func TestStickerOutlivesItsDescription(t *testing.T) {
 	}
 }
 
+// Migrating to one description keeps an operator's note in place of the
+// summary it covered, and a summary where there was no note.
+func TestMigrationKeepsNotes(t *testing.T) {
+	ctx := context.Background()
+	storage, err := modulestore.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = storage.Close() })
+	db, err := storage.Database(ctx, "media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, _ := fs.Sub(migrations, "migrations")
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO stickers (sha256, media_type, bytes, kind, summary, note, added_by, added_at) VALUES
+		(x'01', 'image/png', x'01', 'meme', '一只猫', '摸头', 'qq:U1', 1),
+		(x'02', 'image/png', x'02', 'meme', '一只狗', '', 'qq:U1', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openStore(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.stickers(ctx)
+	if err != nil || len(all) != 2 || all[0].Description != "摸头" || all[1].Description != "一只狗" {
+		t.Fatalf("stickers = %+v, %v", all, err)
+	}
+}
+
 func TestAfter(t *testing.T) {
 	for _, c := range []struct {
 		args string
@@ -380,8 +458,8 @@ func TestAfter(t *testing.T) {
 		want string
 	}{
 		{"add  摸头  安慰 ", 1, "摸头  安慰"},
-		{"note 3 a b", 2, "a b"},
-		{"note 3", 2, ""},
+		{"describe 3 a b", 2, "a b"},
+		{"describe 3", 2, ""},
 		{"add", 1, ""},
 	} {
 		if got := after(c.args, c.n); got != c.want {
@@ -406,7 +484,7 @@ func (h *harness) admin() contract.StickerAdmin {
 	return h.host.services[contract.StickerAdminService].(contract.StickerAdmin)
 }
 
-// The management plane keeps, notes, and removes stickers as /sticker
+// The management plane keeps, describes, and removes stickers as /sticker
 // does: the same checks, the description waited for, and a media.sticker
 // record by its caller, on no event.
 func TestStickerAdmin(t *testing.T) {
@@ -420,7 +498,7 @@ func TestStickerAdmin(t *testing.T) {
 		t.Fatal(existing, err)
 	}
 	sum := sha256.Sum256(png)
-	if st.ID != 1 || st.Kind != contract.KindMeme || st.Note != "" || !strings.HasPrefix(st.Summary, "一只猫") || st.Text != st.Summary ||
+	if st.ID != 1 || st.Kind != contract.KindMeme || st.Text != "一只猫 在笑" ||
 		st.MediaType != "image/png" || st.Size != int64(len(png)) || string(st.SHA256) != string(sum[:]) || st.AddedBy != "panel:alice" || time.Since(st.AddedAt) > time.Minute ||
 		len(st.Packs) != 0 {
 		t.Fatalf("kept %+v", st)
@@ -444,7 +522,7 @@ func TestStickerAdmin(t *testing.T) {
 		t.Fatalf("refusal record %+v", r)
 	}
 
-	// Not described: kept all the same, with no text.
+	// Not described: kept all the same, with no description.
 	if st, _, err := admin.Keep(ctx, pngOf(t, color.White), "", "panel:bob"); err != nil || st.ID != 2 || st.Text != "" || st.Kind != "" {
 		t.Fatalf("undescribed: %+v, %v", st, err)
 	}
@@ -454,14 +532,14 @@ func TestStickerAdmin(t *testing.T) {
 		t.Fatalf("All = %+v, %+v, %v", all, packs, err)
 	}
 
-	if st, err := admin.SetNote(ctx, 2, "摸头", "panel:alice"); err != nil || st.Text != "摸头" || st.Note != "摸头" || st.AddedBy != "panel:bob" {
-		t.Fatalf("SetNote = %+v, %v", st, err)
+	if st, err := admin.Describe(ctx, 2, "摸头", "panel:alice"); err != nil || st.Text != "摸头" || st.AddedBy != "panel:bob" {
+		t.Fatalf("Describe = %+v, %v", st, err)
 	}
-	if r := h.host.lastRecord("media.sticker"); r.Payload.(map[string]any)["action"] != "note" || r.Payload.(map[string]any)["by"] != "panel:alice" || r.Event != "" {
-		t.Fatalf("note record %+v", r)
+	if r := h.host.lastRecord("media.sticker"); r.Payload.(map[string]any)["action"] != "describe" || r.Payload.(map[string]any)["by"] != "panel:alice" || r.Event != "" {
+		t.Fatalf("describe record %+v", r)
 	}
-	if _, err := admin.SetNote(ctx, 7, "x", "panel:alice"); !errors.Is(err, contract.ErrNoSticker) {
-		t.Fatalf("SetNote of no sticker = %v", err)
+	if _, err := admin.Describe(ctx, 7, "x", "panel:alice"); !errors.Is(err, contract.ErrNoSticker) {
+		t.Fatalf("Describe of no sticker = %v", err)
 	}
 	if err := admin.Remove(ctx, 1, "panel:alice"); err != nil {
 		t.Fatal(err)

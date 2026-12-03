@@ -82,7 +82,7 @@ func (m *Module) packSticker(ctx context.Context, pack string, id int, in bool, 
 
 // stickerPayload is a media.sticker record's payload for action on st.
 func stickerPayload(action string, st sticker, by string) map[string]any {
-	return map[string]any{"action": action, "id": st.ID, "sha256": hex.EncodeToString(st.SHA256), "kind": st.Kind, "text": st.text(), "by": by, "bytes": st.Size}
+	return map[string]any{"action": action, "id": st.ID, "sha256": hex.EncodeToString(st.SHA256), "kind": st.Kind, "description": st.Description, "by": by, "bytes": st.Size}
 }
 
 // recordPack records a pack's change as media.sticker_pack, on no event:
@@ -206,14 +206,14 @@ func (s *store) removePack(ctx context.Context, id string, stickers bool) (contr
 		rows, err := tx.QueryContext(ctx, `DELETE FROM stickers WHERE id IN (
 				SELECT sticker FROM sticker_pack_members WHERE pack = ?1
 				AND sticker NOT IN (SELECT sticker FROM sticker_pack_members WHERE pack != ?1))
-			RETURNING id, sha256, length(bytes), kind, summary, note`, id)
+			RETURNING id, sha256, length(bytes), kind, description`, id)
 		if err != nil {
 			return contract.StickerPack{}, nil, fmt.Errorf("media store: remove sticker pack: %w", err)
 		}
 		for rows.Next() {
 			var st sticker
 			var kind string
-			if err := rows.Scan(&st.ID, &st.SHA256, &st.Size, &kind, &st.Summary, &st.Note); err != nil {
+			if err := rows.Scan(&st.ID, &st.SHA256, &st.Size, &kind, &st.Description); err != nil {
 				_ = rows.Close()
 				return contract.StickerPack{}, nil, fmt.Errorf("media store: remove sticker pack: %w", err)
 			}
@@ -246,8 +246,8 @@ func (s *store) packSticker(ctx context.Context, pack string, id int, in bool) (
 	}
 	st := sticker{ID: id}
 	var kind string
-	err = tx.QueryRowContext(ctx, `SELECT sha256, length(bytes), kind, summary, note FROM stickers WHERE id = ?`, id).
-		Scan(&st.SHA256, &st.Size, &kind, &st.Summary, &st.Note)
+	err = tx.QueryRowContext(ctx, `SELECT sha256, length(bytes), kind, description FROM stickers WHERE id = ?`, id).
+		Scan(&st.SHA256, &st.Size, &kind, &st.Description)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return sticker{}, false, contract.ErrNoSticker

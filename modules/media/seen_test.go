@@ -41,9 +41,9 @@ func (h *harness) count(kind string) int {
 
 // A kept sticker is known wherever it appears, on QQ by the MD5 its file is
 // named by and on Telegram by the SHA-256 of what was fetched, without asking
-// a model: it reads as its number and its text, the note else the summary it
-// was kept with, read each time, and its description's kind and text while
-// there is one. Handling a message records it as described from the sticker;
+// a model: it reads as its number and its description, read each time, and
+// the kind and text of the picture's own description while there is one.
+// Handling a message records it as described from the sticker;
 // looking it up does not.
 func TestKeptStickerIsKnown(t *testing.T) {
 	h := newHarness(t, 1)
@@ -64,10 +64,10 @@ func TestKeptStickerIsKnown(t *testing.T) {
 		t.Fatalf("media.described = %v", p)
 	}
 
-	h.sticker(stickerCall{args: "note 1 Eku喵喵叫"})
+	h.sticker(stickerCall{args: "describe 1 Eku喵喵叫"})
 	described := h.count("media.described")
 	if d, _ := h.lookup(qq); d.Sticker != 1 || d.Summary != "Eku喵喵叫" {
-		t.Fatalf("after the note, Lookup = %+v", d)
+		t.Fatalf("described again, Lookup = %+v", d)
 	}
 	if h.count("media.described") != described {
 		t.Fatal("Lookup recorded a description")
@@ -102,8 +102,8 @@ func TestKeptStickerIsKnown(t *testing.T) {
 	}
 }
 
-// A sticker with neither a note nor a summary is no sticker yet: it is
-// described like any picture, and known once it has a note.
+// A sticker with no description is no sticker yet: it is described like
+// any picture, and known once it has one.
 func TestStickerWithoutTextIsDescribed(t *testing.T) {
 	h := newHarness(t, 1)
 	h.steps[0].answers = []answer{{err: errors.New("down")}, says(picture)}
@@ -117,9 +117,9 @@ func TestStickerWithoutTextIsDescribed(t *testing.T) {
 	if d, ok := h.lookup(md); !ok || d.Sticker != 0 || d.Summary != "一只猫 在笑" || h.steps[0].calls() != 2 {
 		t.Fatalf("Lookup = %+v, %v; model calls %d", d, ok, h.steps[0].calls())
 	}
-	h.sticker(stickerCall{args: "note 1 摸头"})
+	h.sticker(stickerCall{args: "describe 1 摸头"})
 	if d, _ := h.lookup(md); d.Sticker != 1 || d.Summary != "摸头" || d.Kind != contract.KindMeme {
-		t.Fatalf("with a note, Lookup = %+v", d)
+		t.Fatalf("with a description, Lookup = %+v", d)
 	}
 }
 

@@ -56,9 +56,9 @@ import { cn } from "@/lib/utils";
 import { modulesQuery, settingsQuery } from "@/queries/modules";
 import { usePeopleNames } from "@/queries/people";
 import {
+  describeSticker,
   editPack,
   makePack,
-  noteSticker,
   packSticker,
   pictureURL,
   removePack,
@@ -97,7 +97,7 @@ type Pending = { key: string; name: string; preview?: string; refused?: string }
 type PackEdit = { pack?: StickerPack } | undefined;
 
 /** StickersCard manages the media module's stickers, the pictures agents
- * may send, each with the note that tells agents when to, and their packs,
+ * may send, each with the description that tells agents when to, and their packs,
  * which give agents stickers together. */
 export function StickersCard() {
   const { data: modules } = useQuery(modulesQuery);
@@ -120,7 +120,7 @@ export function StickersCard() {
   const [filter, setFilter] = useState("");
   const [packEdit, setPackEdit] = useState<PackEdit>();
   const [packRemoving, setPackRemoving] = useState<StickerPack>();
-  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const stickers = list.data?.stickers ?? [];
@@ -170,7 +170,7 @@ export function StickersCard() {
         } else if (first) {
           first = false;
           select(st.id);
-          requestAnimationFrame(() => noteRef.current?.focus());
+          requestAnimationFrame(() => descriptionRef.current?.focus());
         }
       } catch (err) {
         const refused = err instanceof Error ? err.message : String(err);
@@ -204,10 +204,12 @@ export function StickersCard() {
       packs={packs}
       agents={chat.data ? (given.get(current.id) ?? []) : undefined}
       draft={drafts[current.id]}
-      setDraft={(note) =>
-        setDrafts(({ [current.id]: _, ...rest }) => (note === undefined ? rest : { ...rest, [current.id]: note }))
+      setDraft={(description) =>
+        setDrafts(({ [current.id]: _, ...rest }) =>
+          description === undefined ? rest : { ...rest, [current.id]: description },
+        )
       }
-      noteRef={noteRef}
+      descriptionRef={descriptionRef}
       onRemoved={() => {
         const after = next(
           shown.map((s) => s.id),
@@ -238,7 +240,7 @@ export function StickersCard() {
       <CardHeader
         title="Stickers"
         note={list.data ? usage(stickers) : undefined}
-        description="Pictures agents may send. An agent sees each by its note, else its description; packs give agents stickers together."
+        description="Pictures agents may send. An agent sees each by its description; packs give agents stickers together."
       >
         {running && list.data && (
           <Button size="sm" onClick={() => fileRef.current?.click()}>
@@ -328,7 +330,7 @@ export function StickersCard() {
                 <aside className="surface-inset sticky top-4 rounded-xl p-3">
                   {detail ?? (
                     <p className="py-8 text-center text-muted-foreground text-sm">
-                      Pick a sticker to see it larger, write its note, or remove it.
+                      Pick a sticker to see it larger, write its description, or remove it.
                     </p>
                   )}
                 </aside>
@@ -367,7 +369,7 @@ export function StickersCard() {
             <DialogDescription>
               {uploading
                 ? "Pictures are still uploading, and leaving stops them."
-                : "Some stickers have notes not saved, and leaving discards them."}
+                : "Some stickers have descriptions not saved, and leaving discards them."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -538,7 +540,7 @@ function Grid({
         <Toggle
           key={s.id}
           value={String(s.id)}
-          aria-label={`Sticker ${s.id}${s.text ? `: ${s.text}` : ", no text"}`}
+          aria-label={`Sticker ${s.id}${s.description ? `: ${s.description}` : ", no description"}`}
           className="group relative flex flex-col gap-1.5 rounded-xl border border-transparent p-1.5 text-left outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring data-pressed:border-ring data-pressed:bg-accent data-pressed:ring-1 data-pressed:ring-ring"
         >
           <Thumbnail id={s.id} />
@@ -548,16 +550,16 @@ function Grid({
           {drafts[s.id] !== undefined && (
             <span
               className="absolute top-2.5 right-2.5 size-2 rounded-full bg-warning ring-2 ring-background"
-              title="Note not saved"
+              title="Description not saved"
             />
           )}
           <span
             className={cn(
               "line-clamp-2 min-h-[2lh] px-0.5 text-xs leading-snug",
-              s.note ? "text-foreground" : s.text ? "text-muted-foreground" : "text-warning-foreground",
+              s.description ? "text-foreground" : "text-warning-foreground",
             )}
           >
-            {s.text || "No text — agents can't see it"}
+            {s.description || "No description — agents can't see it"}
           </span>
           {(given.get(s.id)?.length ?? 0) > 0 && (
             <span className="flex flex-wrap gap-1 px-0.5">
@@ -673,8 +675,8 @@ function UploadCell({ upload, onDismiss }: { upload: Pending; onDismiss: () => v
   );
 }
 
-/** Detail is one sticker: larger, with what is known of it, its note to
- * write, its packs, the agents given it, and a way to remove it. agents is
+/** Detail is one sticker: larger, with what is known of it, its
+ * description to rewrite, its packs, the agents given it, and a way to remove it. agents is
  * undefined when chat's settings cannot be read. */
 function Detail({
   sticker: s,
@@ -682,26 +684,26 @@ function Detail({
   agents,
   draft,
   setDraft,
-  noteRef,
+  descriptionRef,
   onRemoved,
 }: {
   sticker: Sticker;
   packs: StickerPack[];
   agents: Agent[] | undefined;
   draft: string | undefined;
-  setDraft: (note: string | undefined) => void;
-  noteRef: RefObject<HTMLTextAreaElement | null>;
+  setDraft: (description: string | undefined) => void;
+  descriptionRef: RefObject<HTMLTextAreaElement | null>;
   onRemoved: () => void;
 }) {
   const queryClient = useQueryClient();
   const refresh = () => queryClient.invalidateQueries({ queryKey: stickersQuery.queryKey });
-  const note = draft ?? s.note;
-  const changed = draft !== undefined && draft !== s.note;
+  const description = draft ?? s.description;
+  const changed = draft !== undefined && draft !== s.description;
   const save = useMutation({
-    mutationFn: () => noteSticker(s.id, note),
+    mutationFn: () => describeSticker(s.id, description),
     onSuccess: () => {
       setDraft(undefined);
-      toastManager.add({ type: "success", title: `Sticker ${s.id}'s note saved` });
+      toastManager.add({ type: "success", title: `Sticker ${s.id}'s description saved` });
     },
     onSettled: refresh,
   });
@@ -756,15 +758,15 @@ function Detail({
         </div>
       </div>
       <div className="flex flex-col gap-1.5">
-        <label htmlFor={`sticker-note-${s.id}`} className="font-medium text-sm">
-          Note
+        <label htmlFor={`sticker-description-${s.id}`} className="font-medium text-sm">
+          Description
         </label>
         <Textarea
-          id={`sticker-note-${s.id}`}
-          ref={noteRef}
-          value={note}
-          placeholder={s.summary || "What it shows, and when to send it"}
-          onChange={(e) => setDraft(e.target.value === s.note ? undefined : e.target.value)}
+          id={`sticker-description-${s.id}`}
+          ref={descriptionRef}
+          value={description}
+          placeholder="What it shows, and when to send it"
+          onChange={(e) => setDraft(e.target.value === s.description ? undefined : e.target.value)}
           onKeyDown={onKey}
           rows={2}
           className="[&_textarea]:field-sizing-content [&_textarea]:max-h-40"
@@ -774,9 +776,8 @@ function Detail({
       {save.error ? (
         <p className="text-destructive-foreground text-xs">{save.error.message}</p>
       ) : (
-        !note &&
-        !s.summary && (
-          <p className="text-warning-foreground text-xs">Agents can't see this sticker until it has a note.</p>
+        !description && (
+          <p className="text-warning-foreground text-xs">Agents can't see this sticker until it has a description.</p>
         )
       )}
       <div className="flex gap-2">
@@ -829,12 +830,6 @@ function Detail({
           )}
         </div>
       </div>
-      {s.summary && (
-        <div className="text-xs">
-          <div className="font-medium text-foreground text-sm">Described as</div>
-          <Summary text={s.summary} />
-        </div>
-      )}
       {agents && (
         <div className="flex flex-col gap-1.5">
           <div className="font-medium text-sm">Given to</div>
@@ -894,36 +889,6 @@ function Detail({
         </DialogPopup>
       </Dialog>
     </div>
-  );
-}
-
-/** Summary is a description, cut at three lines until opened. */
-function Summary({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLParagraphElement>(null);
-  const [long, setLong] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (el) {
-      setLong(el.scrollHeight > el.clientHeight + 1);
-    }
-  }, []);
-  return (
-    <>
-      <p ref={ref} className={cn("mt-1 text-muted-foreground leading-relaxed", !open && "line-clamp-3")}>
-        {text}
-      </p>
-      {(long || open) && (
-        <button
-          type="button"
-          aria-expanded={open}
-          className="mt-1 rounded-sm text-xs underline underline-offset-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={() => setOpen((o) => !o)}
-        >
-          {open ? "Show less" : "Show all"}
-        </button>
-      )}
-    </>
   );
 }
 

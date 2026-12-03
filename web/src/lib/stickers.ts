@@ -94,9 +94,9 @@ export function inView(packs: string[], view: string): boolean {
 }
 
 /** matches reports whether a sticker matches what the filter says: its
- * number, with or without #, or text in its note or summary, ignoring
- * case. An empty filter matches all. */
-export function matches(s: { id: number; note: string; summary: string }, filter: string): boolean {
+ * number, with or without #, or text in its description, ignoring case. An
+ * empty filter matches all. */
+export function matches(s: { id: number; description: string }, filter: string): boolean {
   const q = filter.trim().toLowerCase();
   if (q === "") {
     return true;
@@ -104,7 +104,7 @@ export function matches(s: { id: number; note: string; summary: string }, filter
   if (/^#?\d+$/.test(q)) {
     return s.id === Number(q.replace("#", ""));
   }
-  return s.note.toLowerCase().includes(q) || s.summary.toLowerCase().includes(q);
+  return s.description.toLowerCase().includes(q);
 }
 
 /** packIDPattern is what a pack's ID matches, as the media module checks. */
@@ -141,16 +141,16 @@ export function moved<T>(list: readonly T[], i: number, step: -1 | 1): T[] {
 /** shownTo counts an agent's list as chat builds it from the agent's
  * settings: the stickers named, then each pack's, in the order of the
  * packs, each once, leaving out those no longer kept, packs no longer there,
- * and stickers with no text, which agents are not shown. given is how many
+ * and stickers with no description, which agents are not shown. given is how many
  * that is; seen, how many of them the agent sees: the first max. */
 export function shownTo(
   stickers: unknown,
   packs: unknown,
   max: number,
-  kept: { id: number; text: string }[],
+  kept: { id: number; description: string }[],
   all: Pack[],
 ): { given: number; seen: number } {
-  const shown = new Set(kept.filter((s) => s.text).map((s) => s.id));
+  const shown = new Set(kept.filter((s) => s.description).map((s) => s.id));
   const members = new Map(all.map((p) => [p.id, p.stickers]));
   const list = new Set<number>();
   for (const id of Array.isArray(stickers) ? stickers : []) {

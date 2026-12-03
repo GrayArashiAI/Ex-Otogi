@@ -80,7 +80,7 @@ func (*Module) Descriptor() otogi.ModuleDescriptor {
 		Timeout:    handleTimeout,
 		Filter:     otogi.Filter{Directions: []otogi.Direction{otogi.DirectionIncoming}},
 		Provides:   []string{contract.Service, contract.StickersService, contract.StickerAdminService},
-		Commands:   []otogi.CommandSpec{{Name: stickerCommand, Usage: "add [note] | list | note <n> [note] | remove <n>", Description: "manage the stickers agents may send (operators only)"}},
+		Commands:   []otogi.CommandSpec{{Name: stickerCommand, Usage: "add [description] | list | describe <n> [description] | remove <n>", Description: "manage the stickers agents may send (operators only)"}},
 		Allowlists: []otogi.AllowlistSpec{{Name: describeList, Title: "Describe media", Description: "Images, animations, and videos in these chats are sent to the configured models and described."}},
 	}
 }
@@ -308,16 +308,16 @@ func (m *Module) kept(ctx context.Context, from string, k key) (contract.Descrip
 }
 
 // stickerOf returns the kept sticker under k as a description: its number
-// and its text, which is read each time, so a note applies at once, with the
-// kind and text of the media's description while there is one, else the kind
-// it was kept with. A sticker with neither a note nor a summary is none here:
-// it is described like any picture, and known once it has a note.
+// and its description, which is read each time, so a rewrite applies at
+// once, with the kind and text of the media's description while there is
+// one, else the kind it was kept with. A sticker with no description is
+// none here: it is described like any picture, and known once it has one.
 func (m *Module) stickerOf(ctx context.Context, k key) (contract.Description, bool, error) {
 	st, ok, err := m.store.stickerByKey(ctx, k)
-	if err != nil || !ok || st.text() == "" {
+	if err != nil || !ok || st.Description == "" {
 		return contract.Description{}, false, err
 	}
-	d := contract.Description{Kind: st.Kind, Summary: st.text(), Sticker: st.ID}
+	d := contract.Description{Kind: st.Kind, Summary: st.Description, Sticker: st.ID}
 	described, ok, err := m.store.get(ctx, k)
 	if err != nil {
 		return contract.Description{}, false, err

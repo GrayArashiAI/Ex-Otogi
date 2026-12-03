@@ -112,8 +112,8 @@ test("a view shows all stickers, those in no pack, or one pack's", () => {
   assert.ok(!inView([], "eku"));
 });
 
-test("the filter finds a sticker by its number or by words in its note or summary", () => {
-  const s = { id: 12, note: "摸头 安慰", summary: "A cat Smiling" };
+test("the filter finds a sticker by its number or by words in its description", () => {
+  const s = { id: 12, description: "摸头 A cat Smiling" };
   for (const f of ["", " ", "12", "#12", "摸头", "smiling", "CAT"]) {
     assert.ok(matches(s, f), f);
   }
@@ -148,17 +148,17 @@ test("a chosen item moves one place earlier or later, and not past either end", 
 
 test("an agent's list counts its stickers, then its packs', once each, only those it can see", () => {
   const kept = [
-    { id: 1, text: "wave" },
-    { id: 2, text: "cry" },
-    { id: 3, text: "" },
-    { id: 4, text: "laugh" },
-    { id: 5, text: "nod" },
+    { id: 1, description: "wave" },
+    { id: 2, description: "cry" },
+    { id: 3, description: "" },
+    { id: 4, description: "laugh" },
+    { id: 5, description: "nod" },
   ];
   const packs = [
     { id: "eku", stickers: [2, 3, 4] },
     { id: "misc", stickers: [4, 5] },
   ];
-  // 1 and 2 named; eku adds 4 (2 is there, 3 has no text); misc adds 5; 9 is not kept; gone is not there.
+  // 1 and 2 named; eku adds 4 (2 is there, 3 has no description); misc adds 5; 9 is not kept; gone is not there.
   assert.deepEqual(shownTo([1, 2, 9], ["eku", "misc", "gone"], 50, kept, packs), { given: 4, seen: 4 });
   assert.deepEqual(shownTo([1, 2, 9], ["eku", "misc"], 3, kept, packs), { given: 4, seen: 3 });
   assert.deepEqual(shownTo(undefined, ["misc"], 50, kept, packs), { given: 2, seen: 2 });

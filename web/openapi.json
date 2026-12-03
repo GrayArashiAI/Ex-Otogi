@@ -362,6 +362,19 @@
         },
         "type": "object"
       },
+      "Describe-stickerRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "What agents see of the sticker; empty for none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "type": "object"
+      },
       "DriverStatus": {
         "additionalProperties": false,
         "properties": {
@@ -668,6 +681,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "description": {
+            "description": "What agents see of it: the model's sentence or the text given when it was kept, until rewritten. Empty: agents do not see it.",
+            "type": "string"
+          },
           "existing": {
             "description": "The picture was kept already: this is that sticker, now in the pack.",
             "type": "boolean"
@@ -677,7 +694,7 @@
             "type": "integer"
           },
           "kind": {
-            "description": "What its description said it is; empty when it was not described.",
+            "description": "What the model said it is when it was kept; empty when it was not described.",
             "type": "string"
           },
           "media_type": {
@@ -687,9 +704,6 @@
               "image/gif",
               "image/webp"
             ],
-            "type": "string"
-          },
-          "note": {
             "type": "string"
           },
           "packs": {
@@ -702,21 +716,11 @@
           "sha256": {
             "description": "The picture's SHA-256, in hex.",
             "type": "string"
-          },
-          "summary": {
-            "description": "What its description said when it was kept.",
-            "type": "string"
-          },
-          "text": {
-            "description": "What agents see of it: the note, else the summary. Empty: agents do not see it.",
-            "type": "string"
           }
         },
         "required": [
           "id",
-          "text",
-          "summary",
-          "note",
+          "description",
           "media_type",
           "bytes",
           "sha256",
@@ -920,7 +924,7 @@
         "additionalProperties": false,
         "properties": {
           "summary": {
-            "description": "What it shows, in a sentence; for a kept sticker, its note or the summary it was kept with.",
+            "description": "What it shows, in a sentence; for a kept sticker, its description.",
             "type": "string"
           },
           "text": {
@@ -1415,19 +1419,6 @@
         },
         "required": [
           "name"
-        ],
-        "type": "object"
-      },
-      "Note-stickerRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "note": {
-            "description": "What agents see of the sticker; empty for its description's summary.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "note"
         ],
         "type": "object"
       },
@@ -2181,12 +2172,16 @@
             "format": "int64",
             "type": "integer"
           },
+          "description": {
+            "description": "What agents see of it: the model's sentence or the text given when it was kept, until rewritten. Empty: agents do not see it.",
+            "type": "string"
+          },
           "id": {
             "format": "int64",
             "type": "integer"
           },
           "kind": {
-            "description": "What its description said it is; empty when it was not described.",
+            "description": "What the model said it is when it was kept; empty when it was not described.",
             "type": "string"
           },
           "media_type": {
@@ -2196,9 +2191,6 @@
               "image/gif",
               "image/webp"
             ],
-            "type": "string"
-          },
-          "note": {
             "type": "string"
           },
           "packs": {
@@ -2211,21 +2203,11 @@
           "sha256": {
             "description": "The picture's SHA-256, in hex.",
             "type": "string"
-          },
-          "summary": {
-            "description": "What its description said when it was kept.",
-            "type": "string"
-          },
-          "text": {
-            "description": "What agents see of it: the note, else the summary. Empty: agents do not see it.",
-            "type": "string"
           }
         },
         "required": [
           "id",
-          "text",
-          "summary",
-          "note",
+          "description",
           "media_type",
           "bytes",
           "sha256",
@@ -3629,7 +3611,7 @@
     },
     "/api/modules/media/stickers": {
       "get": {
-        "description": "Every kept sticker by number, those agents do not see (no note and no description) included, and every pack by ID. Answers 503 while the media module is not running.",
+        "description": "Every kept sticker by number, those agents do not see (no description) included, and every pack by ID. Answers 503 while the media module is not running.",
         "operationId": "list-stickers",
         "responses": {
           "200": {
@@ -3659,7 +3641,7 @@
         ]
       },
       "post": {
-        "description": "The body is the picture: PNG, JPEG, GIF, or a WebP that is not animated, at most 9 MiB. It is kept as /sticker add keeps one, with no note: the same checks, and it is described first, waiting at most 30 seconds (kept all the same when it cannot be). With pack, it is put in that pack, which must be there (404, answered before the picture is described). Answers 201 with the sticker. A picture kept already is 409 without pack; with pack, that sticker is put in the pack and answered with 200 and existing. Any other refusal is 422, the detail being what /sticker add answers and the errors naming the reason (and the sticker already kept). Recorded as media.sticker by the caller.",
+        "description": "The body is the picture: PNG, JPEG, GIF, or a WebP that is not animated, at most 9 MiB. It is kept as /sticker add keeps one, with the model's description: the same checks, and it is described first, waiting at most 30 seconds (kept all the same when it cannot be). With pack, it is put in that pack, which must be there (404, answered before the picture is described). Answers 201 with the sticker. A picture kept already is 409 without pack; with pack, that sticker is put in the pack and answered with 200 and existing. Any other refusal is 422, the detail being what /sticker add answers and the errors naming the reason (and the sticker already kept). Recorded as media.sticker by the caller.",
         "operationId": "add-sticker",
         "parameters": [
           {
@@ -3752,8 +3734,8 @@
         ]
       },
       "patch": {
-        "description": "An empty note clears it, and agents see the description's summary again. Recorded as media.sticker by the caller.",
-        "operationId": "note-sticker",
+        "description": "The description replaces the one it had. An empty one clears it, and agents do not see the sticker until it has one again. Recorded as media.sticker by the caller.",
+        "operationId": "describe-sticker",
         "parameters": [
           {
             "description": "The sticker's number.",
@@ -3772,7 +3754,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Note-stickerRequest"
+                "$ref": "#/components/schemas/Describe-stickerRequest"
               }
             }
           },
@@ -3800,7 +3782,7 @@
             "description": "Error"
           }
         },
-        "summary": "Set a sticker's note",
+        "summary": "Set a sticker's description",
         "tags": [
           "Stickers"
         ]

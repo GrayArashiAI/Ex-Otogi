@@ -287,12 +287,14 @@ function StickerPicker({
           return <Gone key={id} name={`#${id}`} onRemove={remove} />;
         }
         return (
-          <span key={id} className={chip} title={s.text || "No text: agents can't see it"}>
+          <span key={id} className={chip} title={s.description || "No description: agents can't see it"}>
             <span className="surface-inset flex size-6 flex-none items-center justify-center overflow-hidden rounded">
               <img src={pictureURL(id)} alt="" loading="lazy" className="max-h-full max-w-full object-contain" />
             </span>
             <span className="font-mono tabular">{id}</span>
-            {!s.text && <CircleAlert className="size-3 flex-none text-warning-foreground" aria-label="no text" />}
+            {!s.description && (
+              <CircleAlert className="size-3 flex-none text-warning-foreground" aria-label="no description" />
+            )}
             <Moves
               name={`sticker ${id}`}
               at={i}
@@ -390,7 +392,7 @@ function AddGrid({
           <Toggle
             key={s.id}
             value={String(s.id)}
-            aria-label={`Sticker ${s.id}${s.text ? `: ${s.text}` : ", no text: agents can't see it"}`}
+            aria-label={`Sticker ${s.id}${s.description ? `: ${s.description}` : ", no description: agents can't see it"}`}
             className="group relative flex flex-col gap-1 rounded-lg border border-transparent p-1 outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring data-pressed:border-ring data-pressed:bg-accent"
           >
             <span className="surface-inset flex aspect-square items-center justify-center overflow-hidden rounded-md">
@@ -402,7 +404,7 @@ function AddGrid({
             <span className="absolute top-1.5 right-1.5 hidden size-4 items-center justify-center rounded-full bg-foreground text-background group-data-pressed:flex">
               <Check className="size-3" />
             </span>
-            {!s.text && <span className="px-0.5 text-warning-foreground text-xs leading-4">No text</span>}
+            {!s.description && <span className="px-0.5 text-warning-foreground text-xs leading-4">No description</span>}
           </Toggle>
         ))}
         {shown.length === 0 && (

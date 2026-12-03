@@ -228,7 +228,7 @@ type ChatMessage struct {
 // MediaDescription is what the media module says a picture, animation, or
 // video shows.
 type MediaDescription struct {
-	Summary string `json:"summary" doc:"What it shows, in a sentence; for a kept sticker, its note or the summary it was kept with."`
+	Summary string `json:"summary" doc:"What it shows, in a sentence; for a kept sticker, its description."`
 	Text    string `json:"text,omitempty" doc:"The text on it, or what a video says, as written; absent when there is none."`
 }
 

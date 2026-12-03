@@ -161,7 +161,7 @@ func TestRemoveStickerPack(t *testing.T) {
 	for i, packs := range [][]string{{"a"}, {"a", "b"}, {"b"}, {"c"}} {
 		pic := []byte{byte(i)}
 		sum := sha256.Sum256(pic)
-		id, _, _, err := h.m.store.addSticker(ctx, sticker{SHA256: sum[:], MediaType: "image/png", Bytes: pic, Note: "n"}, packs[0], "qq:U1", time.Now())
+		id, _, _, err := h.m.store.addSticker(ctx, sticker{SHA256: sum[:], MediaType: "image/png", Bytes: pic, Description: "n"}, packs[0], "qq:U1", time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}

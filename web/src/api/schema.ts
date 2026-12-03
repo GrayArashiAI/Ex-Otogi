@@ -348,13 +348,13 @@ export interface paths {
         };
         /**
          * The stickers the media module keeps, and their packs
-         * @description Every kept sticker by number, those agents do not see (no note and no description) included, and every pack by ID. Answers 503 while the media module is not running.
+         * @description Every kept sticker by number, those agents do not see (no description) included, and every pack by ID. Answers 503 while the media module is not running.
          */
         get: operations["list-stickers"];
         put?: never;
         /**
          * Keep a picture as a sticker
-         * @description The body is the picture: PNG, JPEG, GIF, or a WebP that is not animated, at most 9 MiB. It is kept as /sticker add keeps one, with no note: the same checks, and it is described first, waiting at most 30 seconds (kept all the same when it cannot be). With pack, it is put in that pack, which must be there (404, answered before the picture is described). Answers 201 with the sticker. A picture kept already is 409 without pack; with pack, that sticker is put in the pack and answered with 200 and existing. Any other refusal is 422, the detail being what /sticker add answers and the errors naming the reason (and the sticker already kept). Recorded as media.sticker by the caller.
+         * @description The body is the picture: PNG, JPEG, GIF, or a WebP that is not animated, at most 9 MiB. It is kept as /sticker add keeps one, with the model's description: the same checks, and it is described first, waiting at most 30 seconds (kept all the same when it cannot be). With pack, it is put in that pack, which must be there (404, answered before the picture is described). Answers 201 with the sticker. A picture kept already is 409 without pack; with pack, that sticker is put in the pack and answered with 200 and existing. Any other refusal is 422, the detail being what /sticker add answers and the errors naming the reason (and the sticker already kept). Recorded as media.sticker by the caller.
          */
         post: operations["add-sticker"];
         delete?: never;
@@ -381,10 +381,10 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Set a sticker's note
-         * @description An empty note clears it, and agents see the description's summary again. Recorded as media.sticker by the caller.
+         * Set a sticker's description
+         * @description The description replaces the one it had. An empty one clears it, and agents do not see the sticker until it has one again. Recorded as media.sticker by the caller.
          */
-        patch: operations["note-sticker"];
+        patch: operations["describe-sticker"];
         trace?: never;
     };
     "/api/modules/media/stickers/{id}/picture": {
@@ -918,6 +918,10 @@ export interface components {
             address?: string;
             display_name?: string;
         };
+        "Describe-stickerRequest": {
+            /** @description What agents see of the sticker; empty for none. */
+            description: string;
+        };
         DriverStatus: {
             account: string;
             /** @description Everything the driver reports, as it reports it. */
@@ -1047,23 +1051,20 @@ export interface components {
             added_by: string;
             /** Format: int64 */
             bytes: number;
+            /** @description What agents see of it: the model's sentence or the text given when it was kept, until rewritten. Empty: agents do not see it. */
+            description: string;
             /** @description The picture was kept already: this is that sticker, now in the pack. */
             existing?: boolean;
             /** Format: int64 */
             id: number;
-            /** @description What its description said it is; empty when it was not described. */
+            /** @description What the model said it is when it was kept; empty when it was not described. */
             kind?: string;
             /** @enum {string} */
             media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
-            note: string;
             /** @description The IDs of the packs it is in, sorted; empty when it is in none. */
             packs: string[];
             /** @description The picture's SHA-256, in hex. */
             sha256: string;
-            /** @description What its description said when it was kept. */
-            summary: string;
-            /** @description What agents see of it: the note, else the summary. Empty: agents do not see it. */
-            text: string;
         };
         KernelStatus: {
             /**
@@ -1127,7 +1128,7 @@ export interface components {
             width?: number;
         };
         MediaDescription: {
-            /** @description What it shows, in a sentence; for a kept sticker, its note or the summary it was kept with. */
+            /** @description What it shows, in a sentence; for a kept sticker, its description. */
             summary: string;
             /** @description The text on it, or what a video says, as written; absent when there is none. */
             text?: string;
@@ -1289,10 +1290,6 @@ export interface components {
         };
         "Name-chatRequest": {
             name: string;
-        };
-        "Note-stickerRequest": {
-            /** @description What agents see of the sticker; empty for its description's summary. */
-            note: string;
         };
         PackBody: {
             description?: string;
@@ -1538,21 +1535,18 @@ export interface components {
             added_by: string;
             /** Format: int64 */
             bytes: number;
+            /** @description What agents see of it: the model's sentence or the text given when it was kept, until rewritten. Empty: agents do not see it. */
+            description: string;
             /** Format: int64 */
             id: number;
-            /** @description What its description said it is; empty when it was not described. */
+            /** @description What the model said it is when it was kept; empty when it was not described. */
             kind?: string;
             /** @enum {string} */
             media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
-            note: string;
             /** @description The IDs of the packs it is in, sorted; empty when it is in none. */
             packs: string[];
             /** @description The picture's SHA-256, in hex. */
             sha256: string;
-            /** @description What its description said when it was kept. */
-            summary: string;
-            /** @description What agents see of it: the note, else the summary. Empty: agents do not see it. */
-            text: string;
         };
         StickerList: {
             packs: components["schemas"]["StickerPack"][];
@@ -2438,7 +2432,7 @@ export interface operations {
             };
         };
     };
-    "note-sticker": {
+    "describe-sticker": {
         parameters: {
             query?: never;
             header?: never;
@@ -2450,7 +2444,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Note-stickerRequest"];
+                "application/json": components["schemas"]["Describe-stickerRequest"];
             };
         };
         responses: {
