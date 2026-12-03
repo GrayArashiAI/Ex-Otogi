@@ -185,7 +185,7 @@ func (m *Module) answer(ctx context.Context, e otogi.Event, inv otogi.Invocation
 	}
 	answered[f.id] = true
 	if link == "" && f.title == "" {
-		link = "https://www.bilibili.com/video/" + f.id
+		link = videoURL(f.id)
 		from["link"] = link
 	}
 	v, err := m.api.view(ctx, f.id)
@@ -225,6 +225,9 @@ func (m *Module) answer(ctx context.Context, e otogi.Event, inv otogi.Invocation
 		} else {
 			payload["bytes"] = len(png)
 			msg = imageMessage(png, "image/png")
+			if f.title != "" {
+				msg = withLink(videoURL(v.BVID), msg)
+			}
 		}
 	}
 	msg.Relations = []otogi.Relation{{Kind: otogi.RelationReply, Target: e.Ref()}}
@@ -256,20 +259,38 @@ func imageMessage(data []byte, mime string) otogi.Message {
 		Media: &otogi.Media{Role: otogi.MediaImage, MediaType: mime, ByteSize: int64(len(data)), Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: data}}}}}
 }
 
-// textCard is the card in words, with the cover, for when it cannot be
-// drawn. It holds no link: QQ groups refuse messages with links. A video
-// shared as a mini-program, whose message names it only by its title, gets
-// its ID (withID), as the drawn card has; a linked video's message has the
-// link.
-func textCard(v video, cover image, withID bool) otogi.Message {
+// videoURL is a video's address on Bilibili.
+func videoURL(bvid string) string {
+	return "https://www.bilibili.com/video/" + bvid
+}
+
+// withLink puts link before msg, in the same message, as text that links
+// to it.
+func withLink(link string, msg otogi.Message) otogi.Message {
 	var t otogi.RichText
+	t.Mark(otogi.AnnotationLink, link, func() { t.Write(link) })
+	part := t.Message().Parts[0]
+	part.ID = "link"
+	msg.Parts = append([]otogi.Part{part}, msg.Parts...)
+	msg.Roots = append([]otogi.PartID{"link"}, msg.Roots...)
+	return msg
+}
+
+// textCard is the card in words, with the cover, for when it cannot be
+// drawn. A video shared as a mini-program, whose message names it only by
+// its title, gets its link first, as the drawn card has; a linked video's
+// message has the link.
+func textCard(v video, cover image, miniapp bool) otogi.Message {
+	var t otogi.RichText
+	if miniapp {
+		link := videoURL(v.BVID)
+		t.Mark(otogi.AnnotationLink, link, func() { t.Write(link) })
+		t.Write("\n")
+	}
 	t.Mark(otogi.AnnotationBold, "", func() { t.Write(v.Title) })
 	t.Write(fmt.Sprintf("\n%s · %s · %s 发布\n%s播放 · %s弹幕 · %s点赞 · %s投币 · %s收藏",
 		v.Owner.Name, duration(v.Duration), time.Unix(v.PubDate, 0).In(china).Format("2006-01-02"),
 		count(v.Stat.View), count(v.Stat.Danmaku), count(v.Stat.Like), count(v.Stat.Coin), count(v.Stat.Favorite)))
-	if withID {
-		t.Write("\n" + v.BVID)
-	}
 	msg := t.Message()
 	if len(cover.data) > 0 {
 		img := imageMessage(cover.data, cover.mime)

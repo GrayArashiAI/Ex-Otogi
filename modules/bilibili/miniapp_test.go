@@ -163,9 +163,39 @@ func TestMiniappWithoutACard(t *testing.T) {
 	}
 }
 
-// A card in words, without Chrome or when it fails, names a shared video's
-// ID, which the message that shared it lacks; one for a link does not.
-func TestMiniappCardInWords(t *testing.T) {
+// A shared video's card leads with the video's link, in the same message:
+// the message that shared it has none. A linked video's card has no link.
+func TestMiniappCardLeadsWithLink(t *testing.T) {
+	t.Parallel()
+	m, _, _ := newTestModule(t, func(context.Context, card) ([]byte, error) { return []byte("PNG"), nil })
+	m.search = &fakeSearch{videos: []search.Video{{BVID: "BV1gm4a6yEor", Title: "🔥让银河燃烧吧🔥"}}}
+	inv := &invocation{}
+	if err := m.Handle(context.Background(), sharing("🔥让银河燃烧吧🔥"), inv); err != nil {
+		t.Fatal(err)
+	}
+	msg := inv.sent[0]
+	if !slices.Equal(msg.Roots, []otogi.PartID{"link", "card"}) {
+		t.Fatalf("roots %v", msg.Roots)
+	}
+	leadsWithLink(t, msg, "https://www.bilibili.com/video/BV1gm4a6yEor")
+}
+
+func TestLinkedCardHasNoLink(t *testing.T) {
+	t.Parallel()
+	m, _, _ := newTestModule(t, func(context.Context, card) ([]byte, error) { return []byte("PNG"), nil })
+	inv := &invocation{}
+	if err := m.Handle(context.Background(), message("group:G1", "bilibili.com/video/BV1gm4a6yEor"), inv); err != nil {
+		t.Fatal(err)
+	}
+	if msg := inv.sent[0]; !slices.Equal(msg.Roots, []otogi.PartID{"card"}) {
+		t.Fatalf("roots %v", msg.Roots)
+	}
+}
+
+// A card in words, without Chrome or when it fails, starts with a shared
+// video's link and ends with the cover; one for a linked video has neither
+// link nor ID, its message having the link.
+func TestMiniappTextCardLeadsWithLink(t *testing.T) {
 	t.Parallel()
 	for name, render := range map[string]func(context.Context, card) ([]byte, error){
 		"no Chrome":      nil,
@@ -177,8 +207,13 @@ func TestMiniappCardInWords(t *testing.T) {
 		if err := m.Handle(context.Background(), sharing("🔥让银河燃烧吧🔥"), inv); err != nil {
 			t.Fatal(err)
 		}
-		if text := inv.sent[0].PlainText(); !strings.HasSuffix(text, "\nBV1gm4a6yEor") {
-			t.Fatalf("%s, shared: %q", name, text)
+		msg := inv.sent[0]
+		leadsWithLink(t, msg, "https://www.bilibili.com/video/BV1gm4a6yEor")
+		if text := msg.PlainText(); strings.HasSuffix(strings.TrimSpace(text), "BV1gm4a6yEor") {
+			t.Fatalf("%s, shared: the ID again at the end: %q", name, text)
+		}
+		if last := msg.Roots[len(msg.Roots)-1]; last != "cover" {
+			t.Fatalf("%s, shared: roots %v", name, msg.Roots)
 		}
 		inv = &invocation{}
 		if err := m.Handle(context.Background(), message("group:G1", "bilibili.com/video/BV1gm4a6yEor"), inv); err != nil {
@@ -188,4 +223,25 @@ func TestMiniappCardInWords(t *testing.T) {
 			t.Fatalf("%s, linked: %q", name, text)
 		}
 	}
+}
+
+// leadsWithLink checks that msg's first part is text starting with link,
+// marked as a link to it.
+func leadsWithLink(t *testing.T, msg otogi.Message, link string) {
+	t.Helper()
+	var first *otogi.Part
+	for i := range msg.Parts {
+		if msg.Parts[i].ID == msg.Roots[0] {
+			first = &msg.Parts[i]
+		}
+	}
+	if first == nil || first.Kind != otogi.PartText || !strings.HasPrefix(first.Text, link) {
+		t.Fatalf("first part %+v", first)
+	}
+	for _, a := range first.Annotations {
+		if a.Kind == otogi.AnnotationLink && a.Target == link && a.Offset == 0 && a.Length == len(link) {
+			return
+		}
+	}
+	t.Fatalf("no link annotation over %q: %+v", link, first.Annotations)
 }
