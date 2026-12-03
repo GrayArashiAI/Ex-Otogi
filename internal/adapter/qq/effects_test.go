@@ -693,3 +693,51 @@ func TestSendKeepsLibraryImageWithoutAnswer(t *testing.T) {
 		t.Fatalf("calls = %s", paths)
 	}
 }
+
+// A passive reply QQ refuses goes out proactively; the picture stays in the
+// media library until the proactive send has its answer.
+func TestSendKeepsLibraryImageUntilProactiveAnswer(t *testing.T) {
+	x, srv, s := newEffects(t)
+	_ = s.PutOrigin(context.Background(), "e1", "m1", "group:G1", time.Now())
+	srv.fail = func(path string, body map[string]any) (int, string, bool) {
+		if strings.HasSuffix(path, "/messages") && body["msg_id"] != nil {
+			return 400, `{"code":40034024,"message":"msg_id expired"}`, true
+		}
+		return 0, "", false
+	}
+	if _, err := sendText(x, "k", "e1", "group:G1", textAndPicture("a cat", pictureBytes(t, 6, 4, pngOf), false)); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"POST /v2/media-images/prepare", "PUT /presigned/up1", "POST /v2/media-images/complete",
+		"POST /v2/groups/G1/messages", "POST /v2/groups/G1/messages", "DELETE /v2/media-images/img1/delete"}
+	if got := srv.pathList(); !slices.Equal(got, want) {
+		t.Fatalf("calls = %v", got)
+	}
+	if p := srv.post(0); p["msg_id"] != nil {
+		t.Fatalf("sent = %v", p)
+	}
+}
+
+// When a picture cannot go to the media library, the ones already put there
+// are deleted, and nothing is sent.
+func TestSendDeletesLibraryImagesPutBeforeAFailure(t *testing.T) {
+	x, srv, _ := newEffects(t)
+	srv.fail = func(path string, _ map[string]any) (int, string, bool) {
+		if path == "/v2/media-images/prepare" && srv.uploads == 1 {
+			return 400, `{"code":40035007,"message":"library full"}`, true
+		}
+		return 0, "", false
+	}
+	data := pictureBytes(t, 6, 4, pngOf)
+	image := func(id otogi.PartID) otogi.Part {
+		return otogi.Part{ID: id, Kind: otogi.PartMedia, Media: &otogi.Media{Role: otogi.MediaImage, Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: data}}}
+	}
+	msg := otogi.Message{Roots: []otogi.PartID{"t", "a", "b"}, Parts: []otogi.Part{{ID: "t", Kind: otogi.PartText, Text: "two cats"}, image("a"), image("b")}}
+	if _, err := sendText(x, "k", "", "group:G1", msg); err == nil {
+		t.Fatal("no error")
+	}
+	paths := srv.pathList()
+	if srv.count() != 0 || paths[len(paths)-1] != "DELETE /v2/media-images/img1/delete" {
+		t.Fatalf("%d sent; calls = %v", srv.count(), paths)
+	}
+}

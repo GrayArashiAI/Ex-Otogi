@@ -198,7 +198,8 @@ func (x *effects) sendOne(ctx context.Context, key, origin string, conversation 
 	case err != nil:
 		return ref, err // no answer from QQ: the send stays claimed
 	}
-	x.deleteLibrary(ctx, library)
+	// The send is recorded first: deleting is cleanup, and the message is out.
+	defer x.deleteLibrary(ctx, library)
 	ref.SourceEvent = otogi.SourceEventID(resp.ID)
 	if err := x.store.CompleteSend(ctx, key, resp.ID); err != nil {
 		return ref, err
