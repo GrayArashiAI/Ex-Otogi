@@ -328,3 +328,29 @@ func TestCardLimits(t *testing.T) {
 		t.Fatalf("schema defaults give %d %+v (%v), unset fields %d %+v", typed.maxItems, typed.limits, err, unset.maxItems, unset.limits)
 	}
 }
+
+// quote: never sends the card without quoting the message it answers;
+// listed declares the Quotes list.
+func TestCardQuoteSetting(t *testing.T) {
+	t.Parallel()
+	m, _, _ := newTestModule(t, func(context.Context, card) ([]byte, error) { return []byte("PNG"), nil })
+	m.quote = "never"
+	inv := &invocation{}
+	if err := m.Handle(context.Background(), message("group:G1", "https://booth.pm/ja/items/9111596"), inv); err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.sent) != 1 || inv.sent[0].Relations != nil {
+		t.Fatalf("sent %+v, want one card that quotes nothing", inv.sent)
+	}
+	chrome := filepath.Join(t.TempDir(), "chrome-headless-shell")
+	if err := os.WriteFile(chrome, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := New(Config{Chrome: chrome, Quote: "listed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lists := listed.Descriptor().Allowlists; len(lists) != 2 || lists[0].Name != list || lists[1].Name != cardimage.QuoteList {
+		t.Fatalf("allowlists %+v, want booth then quotes", lists)
+	}
+}

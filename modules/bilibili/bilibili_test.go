@@ -273,3 +273,25 @@ func TestSchemaDefaultsAreTheDefaults(t *testing.T) {
 		t.Fatalf("schema defaults give %d, %d, %d (%v), unset fields %d, %d, %d", typed.maxVideos, typed.maxSubtitle, typed.maxResults, err, m.maxVideos, m.maxSubtitle, m.maxResults)
 	}
 }
+
+// quote: never sends the card without quoting the message it answers;
+// listed declares the Quotes list.
+func TestCardQuoteSetting(t *testing.T) {
+	t.Parallel()
+	m, _, _ := newTestModule(t, func(context.Context, card) ([]byte, error) { return []byte("PNG"), nil })
+	m.quote = "never"
+	inv := &invocation{}
+	if err := m.Handle(context.Background(), message("group:G1", "bilibili.com/video/BV1gm4a6yEor"), inv); err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.sent) != 1 || inv.sent[0].Relations != nil {
+		t.Fatalf("sent %+v, want one card that quotes nothing", inv.sent)
+	}
+	listed, err := New(Config{Quote: "listed"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lists := listed.Descriptor().Allowlists; len(lists) != 2 || lists[0].Name != list || lists[1].Name != cardimage.QuoteList {
+		t.Fatalf("allowlists %+v, want bilibili then quotes", lists)
+	}
+}

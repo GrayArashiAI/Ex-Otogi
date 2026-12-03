@@ -23,6 +23,7 @@ import (
 type Config struct {
 	Chrome           string       `json:"chrome,omitempty" doc:"The path of the chrome-headless-shell binary that draws the cards. Without it, a card goes out in words, with the cover."`
 	MaxVideos        int          `json:"max_videos,omitempty" minimum:"1" default:"3" doc:"How many videos of one message get a card, the first ones it links."`
+	Quote            string       `json:"quote,omitempty" enum:"always,never,listed" default:"always" doc:"Whether a card quotes the message it answers: always; never; or listed, only in the chats on this module's Quotes list, which appears when this is set. Not quoting, a card still answers that message (on QQ, as its passive reply)."`
 	YtDlp            string       `json:"yt_dlp,omitempty" doc:"The path of yt-dlp (its single-file build, yt-dlp_linux, needs no Python), which reads subtitles for the bilibili_subtitles tool. Agents get that tool only with this and sessdata set. When subtitles start failing, update yt-dlp first."`
 	SessData         otogi.Secret `json:"sessdata,omitempty" doc:"A Bilibili login, the SESSDATA cookie of a browser logged in to bilibili.com, for subtitles; set the secret in the control panel. It lasts about half a year, and ends sooner if the login is logged out."`
 	MaxSubtitleChars int          `json:"max_subtitle_chars,omitempty" minimum:"1" default:"15000" doc:"The most characters of a video's subtitles the bilibili_subtitles tool gives an agent; the rest is cut. 15000 is about an hour of Chinese speech. What a tool gives stays in the thread, sent again with each turn after."`
@@ -34,6 +35,7 @@ type Module struct {
 	maxVideos   int
 	maxSubtitle int
 	maxResults  int
+	quote       string // the quote setting; see cardimage.CardRelations
 	api         *client
 	search      videoSearch
 	render      func(context.Context, card) ([]byte, error) // nil without Chrome: cards in words
@@ -63,6 +65,7 @@ func New(cfg Config, secret func(name string) (string, bool)) (*Module, error) {
 		maxVideos:   cfg.MaxVideos,
 		maxSubtitle: cfg.MaxSubtitleChars,
 		maxResults:  cfg.MaxSearchResults,
+		quote:       cfg.Quote,
 		api:         &client{api: "https://api.bilibili.com", http: hc, now: time.Now},
 		search:      vs,
 		now:         time.Now,
@@ -109,15 +112,17 @@ func executable(path string) error {
 }
 
 // Descriptor declares the module: people's new messages, in the chats on
-// its allowlist, and its tools.
-func (*Module) Descriptor() otogi.ModuleDescriptor {
+// its allowlist, its tools, and the chats where its cards quote when the
+// quote setting lists them.
+func (m *Module) Descriptor() otogi.ModuleDescriptor {
 	return otogi.ModuleDescriptor{
 		ID:         "bilibili",
 		Subscribes: []otogi.EventAction{otogi.ActionMessageCreated},
 		Ordering:   otogi.OrderNone,
 		Timeout:    2 * time.Minute,
-		Allowlists: []otogi.AllowlistSpec{{Name: list, Title: "Bilibili", Description: "Links to Bilibili videos, and videos shared as QQ mini-programs, get a card."}},
-		Provides:   []string{llm.ToolsService("bilibili")},
+		Allowlists: append([]otogi.AllowlistSpec{{Name: list, Title: "Bilibili", Description: "Links to Bilibili videos, and videos shared as QQ mini-programs, get a card."}},
+			cardimage.QuoteAllowlists(m.quote, "Bilibili")...),
+		Provides: []string{llm.ToolsService("bilibili")},
 	}
 }
 
@@ -230,7 +235,7 @@ func (m *Module) answer(ctx context.Context, e otogi.Event, inv otogi.Invocation
 			}
 		}
 	}
-	msg.Relations = []otogi.Relation{{Kind: otogi.RelationReply, Target: e.Ref()}}
+	msg.Relations = cardimage.CardRelations(m.host, m.quote, e)
 	if _, err := inv.Send(ctx, "card:"+v.BVID, msg); err != nil {
 		return err
 	}

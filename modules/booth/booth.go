@@ -21,6 +21,7 @@ import (
 type Config struct {
 	Chrome     string `json:"chrome" minLength:"1" doc:"The path of the chrome-headless-shell binary that draws the cards."`
 	MaxItems   int    `json:"max_items,omitempty" minimum:"1" default:"3" doc:"How many items of one message get a card, the first ones it links."`
+	Quote      string `json:"quote,omitempty" enum:"always,never,listed" default:"always" doc:"Whether a card quotes the message it answers: always; never; or listed, only in the chats on this module's Quotes list, which appears when this is set. Not quoting, a card still answers that message (on QQ, as its passive reply)."`
 	MaxOptions *int   `json:"max_options,omitempty" minimum:"0" default:"4" doc:"How many of an item's options (the ways it is sold, with their prices) a card lists; the rest are counted. 0 lists none."`
 	MaxTags    *int   `json:"max_tags,omitempty" minimum:"0" default:"6" doc:"How many of an item's tags a card shows. 0 shows none."`
 }
@@ -28,6 +29,7 @@ type Config struct {
 // Module is the booth module.
 type Module struct {
 	maxItems int
+	quote    string // the quote setting; see cardimage.CardRelations
 	limits   limits
 	censor   cardimage.Pictures // how cards censor pictures; set in Start
 	template *template.Template // the card's, drawing pictures as censor says
@@ -43,7 +45,7 @@ func New(cfg Config) (*Module, error) {
 		return nil, &otogi.SettingError{Path: "chrome", Err: err}
 	}
 	m := &Module{
-		maxItems: 3, limits: limits{options: 4, tags: 6},
+		maxItems: 3, limits: limits{options: 4, tags: 6}, quote: cfg.Quote,
 		api: &client{site: "https://booth.pm", http: &http.Client{Timeout: 20 * time.Second}},
 		now: time.Now,
 	}
@@ -63,15 +65,16 @@ func New(cfg Config) (*Module, error) {
 }
 
 // Descriptor declares the module: people's new messages, in the chats on
-// its allowlist.
-func (*Module) Descriptor() otogi.ModuleDescriptor {
+// its allowlist, and the chats where its cards quote when the quote setting
+// lists them.
+func (m *Module) Descriptor() otogi.ModuleDescriptor {
 	return otogi.ModuleDescriptor{
 		ID:         "booth",
 		Subscribes: []otogi.EventAction{otogi.ActionMessageCreated},
 		Ordering:   otogi.OrderNone,
 		Timeout:    2 * time.Minute,
 		Requires:   []string{cardimage.ServicePictures},
-		Allowlists: []otogi.AllowlistSpec{{Name: list, Title: "BOOTH", Description: "Links to BOOTH items get a card."}},
+		Allowlists: append([]otogi.AllowlistSpec{{Name: list, Title: "BOOTH", Description: "Links to BOOTH items get a card."}}, cardimage.QuoteAllowlists(m.quote, "BOOTH")...),
 	}
 }
 
@@ -162,7 +165,7 @@ func (m *Module) message(ctx context.Context, e otogi.Event, it item, c card, pi
 		payload["bytes"] = len(png)
 		msg = imageMessage(png, "image/png")
 	}
-	msg.Relations = []otogi.Relation{{Kind: otogi.RelationReply, Target: e.Ref()}}
+	msg.Relations = cardimage.CardRelations(m.host, m.quote, e)
 	return msg
 }
 

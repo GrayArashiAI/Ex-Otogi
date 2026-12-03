@@ -28,6 +28,7 @@ type Config struct {
 	Timezone     string     `json:"timezone,omitempty" doc:"Where the cards' times are read, an IANA time zone such as Asia/Shanghai; default the server's."`
 	Translate    *Translate `json:"translate,omitempty" doc:"When set, the card of a post not in Chinese also shows the post translated by a language model, under the original."`
 	MaxPosts     int        `json:"max_posts,omitempty" minimum:"1" default:"3" doc:"How many posts of one message get a card, the first ones it links."`
+	Quote        string     `json:"quote,omitempty" enum:"always,never,listed" default:"always" doc:"Whether a card quotes the message it answers: always; never; or listed, only in the chats on this module's Quotes list, which appears when this is set. Not quoting, a card still answers that message (on QQ, as its passive reply)."`
 	MaxText      int        `json:"max_text,omitempty" minimum:"50" default:"560" doc:"How much of a post's text a card shows, in characters; a longer one is cut where X would offer Show more."`
 	MaxQuoteText int        `json:"max_quote_text,omitempty" minimum:"50" default:"280" doc:"How much of a quoted post's text a card shows, in characters."`
 	Videos       *bool      `json:"videos,omitempty" default:"true" doc:"Send a post's videos and GIFs after its card, as videos. Whether a post whose pictures the card censors sends them is Content safety's."`
@@ -37,6 +38,7 @@ type Config struct {
 // Module is the twitter module.
 type Module struct {
 	maxPosts   int
+	quote      string // the quote setting; see cardimage.CardRelations
 	text       textLimits
 	videos     bool               // send a post's videos after its card
 	maxVideo   int64              // bytes
@@ -84,7 +86,7 @@ func New(cfg Config, providers func(string) (llm.Provider, error)) (*Module, err
 	m := &Module{
 		maxPosts: cmp.Or(cfg.MaxPosts, 3), text: textLimits{post: cmp.Or(cfg.MaxText, 560), quote: cmp.Or(cfg.MaxQuoteText, 280)},
 		videos: cfg.Videos == nil || *cfg.Videos, maxVideo: int64(maxVideoMB) << 20,
-		zone: zone, translator: tr,
+		zone: zone, translator: tr, quote: cfg.Quote,
 		api: &client{fx: "https://api.fxtwitter.com", syndication: "https://cdn.syndication.twimg.com", http: &http.Client{Timeout: 20 * time.Second}},
 		now: time.Now,
 	}
@@ -93,15 +95,16 @@ func New(cfg Config, providers func(string) (llm.Provider, error)) (*Module, err
 }
 
 // Descriptor declares the module: people's new messages, in the chats on
-// its allowlist.
-func (*Module) Descriptor() otogi.ModuleDescriptor {
+// its allowlist, and the chats where its cards quote when the quote setting
+// lists them.
+func (m *Module) Descriptor() otogi.ModuleDescriptor {
 	return otogi.ModuleDescriptor{
 		ID:         "twitter",
 		Subscribes: []otogi.EventAction{otogi.ActionMessageCreated},
 		Ordering:   otogi.OrderNone,
 		Timeout:    5 * time.Minute, // a translation waits on a language model
 		Requires:   []string{cardimage.ServicePictures},
-		Allowlists: []otogi.AllowlistSpec{{Name: list, Title: "X", Description: "Links to posts on X get a card."}},
+		Allowlists: append([]otogi.AllowlistSpec{{Name: list, Title: "X", Description: "Links to posts on X get a card."}}, cardimage.QuoteAllowlists(m.quote, "X")...),
 	}
 }
 
@@ -262,7 +265,7 @@ func (m *Module) sendVideos(ctx context.Context, e otogi.Event, inv otogi.Invoca
 			Role: role, MediaType: "video/mp4", Filename: fmt.Sprintf("%s-%d.mp4", t.ID, i+1), ByteSize: int64(len(data)),
 			Width: md.Width, Height: md.Height, Duration: time.Duration(md.Seconds * float64(time.Second)),
 			Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: data},
-		}}}, Relations: []otogi.Relation{{Kind: otogi.RelationReply, Target: e.Ref()}}}
+		}}}, Relations: cardimage.CardRelations(m.host, m.quote, e)} // quoted as the card is
 		payload["bytes"], payload["downloaded"] = len(data), m.now().Sub(started).String()
 		if _, err := inv.Send(ctx, fmt.Sprintf("video:%s:%d", t.ID, i+1), msg); err != nil {
 			m.host.Logger().Warn("twitter: video not sent", "post", t.ID, "error", err)
@@ -288,7 +291,7 @@ func (m *Module) message(ctx context.Context, e otogi.Event, t tweet, c card, pa
 		msg = otogi.Message{Roots: []otogi.PartID{"card"}, Parts: []otogi.Part{{ID: "card", Kind: otogi.PartMedia,
 			Media: &otogi.Media{Role: otogi.MediaImage, MediaType: "image/png", ByteSize: int64(len(png)), Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: png}}}}}
 	}
-	msg.Relations = []otogi.Relation{{Kind: otogi.RelationReply, Target: e.Ref()}}
+	msg.Relations = cardimage.CardRelations(m.host, m.quote, e)
 	return msg
 }
 
