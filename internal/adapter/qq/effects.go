@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -20,7 +19,6 @@ import (
 	qqstore "github.com/TundraWork/Ex-Otogi/internal/adapter/qq/store"
 	"github.com/TundraWork/Ex-Otogi/pkg/markdown"
 	"github.com/TundraWork/Ex-Otogi/pkg/otogi"
-	"github.com/TundraWork/Ex-Otogi/pkg/webpanim"
 )
 
 // Passive reply windows, with a margin for the clock difference between QQ
@@ -98,7 +96,16 @@ func (x *effects) Apply(ctx context.Context, e otogi.Effect) (otogi.EventRef, er
 type outgoing struct {
 	body  map[string]any
 	media *otogi.Media // uploaded first, then sent as msg_type 7
-	text  string       // what the message says, for the event it becomes
+	// segments are a Markdown message's text and pictures in reading order;
+	// the pictures go to the media library first.
+	segments []segment
+	text     string // what the message says, for the event it becomes
+}
+
+// segment is a Markdown message's text, escaped, or one of its pictures.
+type segment struct {
+	markdown string
+	picture  *picture
 }
 
 // send sends msg to conversation as one or more QQ messages, each at most
@@ -155,6 +162,14 @@ func (x *effects) sendOne(ctx context.Context, key, origin string, conversation 
 		}
 		out.body["media"] = map[string]string{"file_info": info}
 	}
+	// The message's pictures are deleted from the media library once QQ has
+	// answered it, but not when QQ gave no answer: QQ may still be sending
+	// it, and needs them.
+	library, err := x.markdownWithPictures(ctx, out)
+	if err != nil {
+		x.deleteLibrary(ctx, library)
+		return x.release(ctx, key, ref, err)
+	}
 	var resp struct {
 		ID        string `json:"id"`
 		Timestamp any    `json:"timestamp"`
@@ -175,12 +190,15 @@ func (x *effects) sendOne(ctx context.Context, key, origin string, conversation 
 	switch {
 	case errors.As(err, &e) && e.Code == duplicateSeq:
 		// An earlier attempt was delivered; QQ does not say which message.
+		x.deleteLibrary(ctx, library)
 		return ref, nil
 	case errors.As(err, &e), unsent(err):
+		x.deleteLibrary(ctx, library)
 		return x.release(ctx, key, ref, err)
 	case err != nil:
 		return ref, err // no answer from QQ: the send stays claimed
 	}
+	x.deleteLibrary(ctx, library)
 	ref.SourceEvent = otogi.SourceEventID(resp.ID)
 	if err := x.store.CompleteSend(ctx, key, resp.ID); err != nil {
 		return ref, err
@@ -212,6 +230,30 @@ func sentAt(timestamp any, sent time.Time) time.Time {
 		}
 	}
 	return sent
+}
+
+// markdownWithPictures writes out's Markdown from its segments, putting
+// its pictures in the media library, and returns their IDs there: the ones
+// put so far when it fails.
+func (x *effects) markdownWithPictures(ctx context.Context, out outgoing) ([]string, error) {
+	if len(out.segments) == 0 {
+		return nil, nil
+	}
+	var ids, lines []string
+	for _, s := range out.segments {
+		if s.picture == nil {
+			lines = append(lines, s.markdown)
+			continue
+		}
+		id, ref, err := x.putLibrary(ctx, *s.picture)
+		if err != nil {
+			return ids, err
+		}
+		ids = append(ids, id)
+		lines = append(lines, fmt.Sprintf("![image #%dpx #%dpx](%s)", s.picture.width, s.picture.height, ref))
+	}
+	out.body["markdown"] = map[string]string{"content": strings.Join(lines, "\n")}
+	return ids, nil
 }
 
 // release forgets a send QQ refused, so it is not mistaken for one that may
@@ -318,19 +360,11 @@ func (x *effects) recall(ctx context.Context, ref otogi.EventRef) error {
 }
 
 // upload uploads media for a message to the conversation and returns its
-// file_info. An animated WebP, which QQ refuses, goes as a GIF (gifOf).
+// file_info. An animated WebP, which QQ refuses, goes as a GIF (sendable).
 func (x *effects) upload(ctx context.Context, base string, media otogi.Media) (string, error) {
-	if media.Source.Kind == otogi.MediaSourceInline && http.DetectContentType(media.Source.Inline) == "image/webp" {
-		if animated, _ := webpanim.Animated(media.Source.Inline); animated {
-			data, err := gifOf(media.Source.Inline)
-			if err != nil {
-				return "", fmt.Errorf("qq: an animated webp as a gif: %w: %w", err, otogi.ErrInvalid)
-			}
-			media.Source.Inline, media.MediaType = data, "image/gif"
-			if media.Filename != "" {
-				media.Filename = strings.TrimSuffix(media.Filename, path.Ext(media.Filename)) + ".gif"
-			}
-		}
+	media, err := sendable(media)
+	if err != nil {
+		return "", err
 	}
 	body := map[string]any{"file_type": fileType(media), "srv_send_msg": false}
 	switch {
@@ -365,8 +399,10 @@ func fileType(m otogi.Media) int {
 	return 4
 }
 
-// encode turns a message into QQ messages: its text, split where it is too
-// long, then each media part. A reply quotes the message it answers.
+// encode turns a message into QQ messages. Text with pictures goes as one
+// Markdown message in reading order (markdownMessage); other messages go as
+// their text, split where it is too long, then each media part. A reply
+// quotes the message it answers.
 func (x *effects) encode(ctx context.Context, msg otogi.Message) ([]outgoing, error) {
 	if err := msg.Validate(); err != nil {
 		return nil, err
@@ -384,9 +420,68 @@ func (x *effects) encode(ctx context.Context, msg otogi.Message) ([]outgoing, er
 			quote = map[string]string{"message_id": idx}
 		}
 	}
+	parts := inOrder(msg)
+	out, ok := markdownMessage(parts)
+	if !ok {
+		out = split(parts)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("qq: nothing to send: %w", otogi.ErrInvalid)
+	}
+	if quote != nil {
+		out[0].body["message_reference"] = quote
+	}
+	return out, nil
+}
+
+// markdownMessage is text with pictures as one Markdown message, its parts
+// in reading order, or false when the message is not text with pictures,
+// its text is too long for one message, or one of its media cannot go
+// through the media library. Text the parts run together is one segment.
+// The transcript gets the text as written and each picture as its role.
+func markdownMessage(parts []otogi.Part) ([]outgoing, bool) {
+	var segments []segment
+	var echo []string
+	var run otogi.RichText
+	text, pictures := 0, 0
+	flush := func() {
+		if strings.TrimSpace(run.String()) != "" {
+			_, content, shown := encodeText(&run, true)
+			segments = append(segments, segment{markdown: content})
+			echo = append(echo, shown)
+		}
+		run = otogi.RichText{}
+	}
+	for _, p := range parts {
+		switch {
+		case p.Kind == otogi.PartText:
+			run.Append(p.Text, p.Annotations)
+			text += utf8.RuneCountInString(p.Text)
+		case p.Media != nil:
+			pic, ok := pictureOf(*p.Media)
+			if !ok {
+				return nil, false
+			}
+			flush()
+			segments = append(segments, segment{picture: &pic})
+			echo = append(echo, "["+string(pic.role)+"]")
+			pictures++
+		}
+	}
+	flush()
+	if pictures == 0 || len(segments) == pictures || text > maxText {
+		return nil, false
+	}
+	body := map[string]any{"msg_type": msgMarkdown, "force_verify_image_resource": true}
+	return []outgoing{{body: body, segments: segments, text: strings.Join(echo, "\n")}}, true
+}
+
+// split is a message as its text, split where it is too long, then each
+// media part.
+func split(parts []otogi.Part) []outgoing {
 	var text otogi.RichText
 	var media []otogi.Media
-	for _, p := range msg.Parts {
+	for _, p := range parts {
 		switch {
 		case p.Kind == otogi.PartText:
 			text.Append(p.Text, p.Annotations)
@@ -408,13 +503,35 @@ func (x *effects) encode(ctx context.Context, msg otogi.Message) ([]outgoing, er
 	for i := range media {
 		out = append(out, outgoing{body: map[string]any{"msg_type": msgMedia}, media: &media[i], text: "[" + string(media[i].Role) + "]"})
 	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("qq: nothing to send: %w", otogi.ErrInvalid)
+	return out
+}
+
+// inOrder is a message's parts in reading order: each root, then its
+// children, depth first, a part under two parents where it is first
+// reached. The message is valid: every part is reached, and no cycle.
+func inOrder(msg otogi.Message) []otogi.Part {
+	index := make(map[otogi.PartID]int, len(msg.Parts))
+	for i, p := range msg.Parts {
+		index[p.ID] = i
 	}
-	if quote != nil {
-		out[0].body["message_reference"] = quote
+	out := make([]otogi.Part, 0, len(msg.Parts))
+	seen := make(map[otogi.PartID]bool, len(msg.Parts))
+	var visit func(otogi.PartID)
+	visit = func(id otogi.PartID) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		p := msg.Parts[index[id]]
+		out = append(out, p)
+		for _, child := range p.Children {
+			visit(child)
+		}
 	}
-	return out, nil
+	for _, root := range msg.Roots {
+		visit(root)
+	}
+	return out
 }
 
 // encodeText renders text as QQ content: plain text when it has no

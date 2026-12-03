@@ -1,19 +1,31 @@
 package qq
 
 import (
+	"bytes"
 	"context"
+	"crypto/md5"  //nolint:gosec // the fake answers as QQ's storage does
+	"crypto/sha1" //nolint:gosec // as QQ asks for
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
+	"io"
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	qqstore "github.com/TundraWork/Ex-Otogi/internal/adapter/qq/store"
+	"github.com/TundraWork/Ex-Otogi/pkg/markdown"
 	"github.com/TundraWork/Ex-Otogi/pkg/otogi"
 )
 
@@ -24,6 +36,9 @@ type sendServer struct {
 	posts   []map[string]any // bodies of message posts, in order
 	streams []map[string]any // bodies of stream chunks, in order
 	paths   []string
+	library []map[string]any // bodies of media library prepare and complete calls, in order
+	put     http.Header      // headers of the last upload to a presigned address
+	uploads int
 	fail    func(path string, body map[string]any) (status int, response string, ok bool)
 	nextID  int
 }
@@ -33,7 +48,7 @@ func newEffects(t *testing.T) (*effects, *sendServer, *qqstore.Store) {
 	f := newFakeQQ(t)
 	srv := &sendServer{}
 	f.handle = func(w http.ResponseWriter, r *http.Request, body string) bool {
-		if !strings.HasPrefix(r.URL.Path, "/v2/") {
+		if !strings.HasPrefix(r.URL.Path, "/v2/") && !strings.HasPrefix(r.URL.Path, "/presigned/") {
 			return false
 		}
 		var in map[string]any
@@ -54,6 +69,19 @@ func newEffects(t *testing.T) (*effects, *sendServer, *qqstore.Store) {
 			_, _ = w.Write([]byte(`{"id":"st1","timestamp":"2026-11-06T10:00:00+08:00"}`))
 		case strings.HasSuffix(r.URL.Path, "/files"):
 			_, _ = w.Write([]byte(`{"file_uuid":"u","file_info":"INFO","ttl":3600}`))
+		case r.URL.Path == "/v2/media-images/prepare":
+			srv.library = append(srv.library, in)
+			srv.uploads++
+			n := srv.uploads
+			_, _ = fmt.Fprintf(w, `{"upload_id":"up%d","presigned_url":"%s/presigned/up%d?sig=x","expires_in":600}`, n, f.srv.URL, n)
+		case strings.HasPrefix(r.URL.Path, "/presigned/"):
+			srv.put = r.Header.Clone()
+			sum := md5.Sum([]byte(body)) //nolint:gosec // as QQ's storage answers
+			w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:])+`"`)
+		case r.URL.Path == "/v2/media-images/complete":
+			srv.library = append(srv.library, in)
+			id := strings.TrimPrefix(in["upload_id"].(string), "up")
+			_, _ = fmt.Fprintf(w, `{"image_id":"img%s","url":"qqbot-media://image/v1/T%s","ttl":7776000}`, id, id)
 		case r.Method == http.MethodDelete:
 			w.WriteHeader(http.StatusOK)
 		default:
@@ -443,5 +471,225 @@ func TestMentionsInGroups(t *testing.T) {
 		if got := events[i].Message.PlainText(); got != c.shown {
 			t.Errorf("%d: the transcript reads %q, want %q", i, got, c.shown)
 		}
+	}
+}
+
+// pictureBytes is a w by h picture encoded by encode.
+func pictureBytes(t *testing.T, w, h int, encode func(io.Writer, image.Image) error) []byte {
+	t.Helper()
+	img := image.NewPaletted(image.Rect(0, 0, w, h), color.Palette{color.White, color.Black})
+	var b bytes.Buffer
+	if err := encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func pngOf(w io.Writer, img image.Image) error  { return png.Encode(w, img) }
+func jpegOf(w io.Writer, img image.Image) error { return jpeg.Encode(w, img, nil) }
+func gifOfImage(w io.Writer, img image.Image) error {
+	return gif.Encode(w, img, nil)
+}
+
+// textAndPicture is text then a picture, or the picture first when
+// pictureFirst, with the parts listed in the other order.
+func textAndPicture(text string, data []byte, pictureFirst bool) otogi.Message {
+	parts := []otogi.Part{
+		{ID: "t", Kind: otogi.PartText, Text: text},
+		{ID: "i", Kind: otogi.PartMedia, Media: &otogi.Media{Role: otogi.MediaImage, Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: data}}},
+	}
+	roots := []otogi.PartID{"t", "i"}
+	if pictureFirst {
+		roots = []otogi.PartID{"i", "t"}
+	} else {
+		parts[0], parts[1] = parts[1], parts[0]
+	}
+	return otogi.Message{Roots: roots, Parts: parts}
+}
+
+func (s *sendServer) pathList() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.paths)
+}
+
+func markdownOf(p map[string]any) string {
+	md, _ := p["markdown"].(map[string]any)
+	content, _ := md["content"].(string)
+	return content
+}
+
+// Text with a picture is one Markdown message: the picture goes to the
+// media library (prepare, a put without QQ's token and with the type
+// declared, complete), the message shows it under the text with its size,
+// asks QQ to fail rather than drop it, and the library's copy is deleted
+// once QQ has sent it. The transcript gets the text and [image].
+func TestSendTextAndImageAsOneMarkdown(t *testing.T) {
+	x, srv, s := newEffects(t)
+	ctx := context.Background()
+	_ = s.PutOrigin(ctx, "e1", "m1", "group:G1", time.Now())
+	data := pictureBytes(t, 6, 4, pngOf)
+	if _, err := sendText(x, "k1", "e1", "group:G1", textAndPicture("a cat", data, false)); err != nil {
+		t.Fatal(err)
+	}
+	if srv.count() != 1 {
+		t.Fatalf("%d messages sent", srv.count())
+	}
+	p := srv.post(0)
+	if p["msg_type"] != 2.0 || markdownOf(p) != "a cat\n![image #6px #4px](qqbot-media://image/v1/T1)" || p["force_verify_image_resource"] != true || p["msg_id"] != "m1" {
+		t.Fatalf("post = %v", p)
+	}
+	want := []string{"POST /v2/media-images/prepare", "PUT /presigned/up1", "POST /v2/media-images/complete", "POST /v2/groups/G1/messages", "DELETE /v2/media-images/img1/delete"}
+	if got := srv.pathList(); !slices.Equal(got, want) {
+		t.Fatalf("calls = %v", got)
+	}
+	sum, sha := md5.Sum(data), sha1.Sum(data) //nolint:gosec // what QQ asks for
+	prepare, complete := srv.library[0], srv.library[1]
+	if prepare["content_type"] != "image/png" || prepare["file_size"] != float64(len(data)) || prepare["file_name"] != "image.png" ||
+		prepare["md5"] != hex.EncodeToString(sum[:]) || prepare["sha1"] != hex.EncodeToString(sha[:]) {
+		t.Fatalf("prepare = %v", prepare)
+	}
+	if complete["upload_id"] != "up1" || complete["md5"] != hex.EncodeToString(sum[:]) {
+		t.Fatalf("complete = %v", complete)
+	}
+	if srv.put.Get("Authorization") != "" || srv.put.Get("Content-Type") != "image/png" {
+		t.Fatalf("put headers = %v", srv.put)
+	}
+	if events := queued(t, s); len(events) != 1 || events[0].Message.PlainText() != "a cat\n[image]" {
+		t.Fatalf("events = %+v", events)
+	}
+}
+
+// QQ's phone app shows a picture only with its size: each kind the media
+// library takes gets its own.
+func TestImageLineSize(t *testing.T) {
+	x, srv, _ := newEffects(t)
+	cases := []struct {
+		encode      func(io.Writer, image.Image) error
+		w, h        int
+		contentType string
+	}{{pngOf, 30, 20, "image/png"}, {jpegOf, 17, 9, "image/jpeg"}, {gifOfImage, 5, 8, "image/gif"}}
+	for i, c := range cases {
+		if _, err := sendText(x, fmt.Sprint("k", i), "", "group:G1", textAndPicture("hi", pictureBytes(t, c.w, c.h, c.encode), false)); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := markdownOf(srv.post(i)), fmt.Sprintf("hi\n![image #%dpx #%dpx](qqbot-media://image/v1/T%d)", c.w, c.h, i+1); got != want {
+			t.Errorf("%s: content %q, want %q", c.contentType, got, want)
+		}
+		if got := srv.library[2*i]["content_type"]; got != c.contentType {
+			t.Errorf("%s: declared %v", c.contentType, got)
+		}
+	}
+}
+
+// The parts go in reading order, the order of the roots: a picture before
+// its text is above it.
+func TestEncodeFollowsReadingOrder(t *testing.T) {
+	x, srv, _ := newEffects(t)
+	if _, err := sendText(x, "k1", "", "group:G1", textAndPicture("a cat", pictureBytes(t, 6, 4, pngOf), true)); err != nil {
+		t.Fatal(err)
+	}
+	if got := markdownOf(srv.post(0)); got != "![image #6px #4px](qqbot-media://image/v1/T1)\na cat" {
+		t.Fatalf("content = %q", got)
+	}
+}
+
+// Only text with pictures the media library takes goes as one message; a
+// picture alone, text with a video, text too long for one message, and a
+// picture that is no picture or not in the message go as before, text then
+// each media part, and the media library is not used.
+func TestEncodeKeepsSplitting(t *testing.T) {
+	data := pictureBytes(t, 6, 4, pngOf)
+	media := func(m otogi.Media) otogi.Message {
+		return otogi.Message{Roots: []otogi.PartID{"i"}, Parts: []otogi.Part{{ID: "i", Kind: otogi.PartMedia, Media: &m}}}
+	}
+	withText := func(text string, m otogi.Media) otogi.Message {
+		msg := media(m)
+		msg.Roots = append([]otogi.PartID{"t"}, msg.Roots...)
+		msg.Parts = append(msg.Parts, otogi.Part{ID: "t", Kind: otogi.PartText, Text: text})
+		return msg
+	}
+	inline := func(role otogi.MediaRole, b []byte) otogi.Media {
+		return otogi.Media{Role: role, Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: b}}
+	}
+	cases := []struct {
+		name  string
+		msg   otogi.Message
+		types []float64
+	}{
+		{"a picture alone", media(inline(otogi.MediaImage, data)), []float64{7}},
+		{"text with a video", withText("look", inline(otogi.MediaVideo, []byte("mp4"))), []float64{0, 7}},
+		{"text too long", withText(strings.Repeat("长", maxText+1), inline(otogi.MediaImage, data)), []float64{0, 0, 7}},
+		{"a picture that is not one", withText("look", inline(otogi.MediaImage, []byte("png"))), []float64{0, 7}},
+		{"a picture at an address", withText("look", otogi.Media{Role: otogi.MediaImage, Source: otogi.MediaSource{Kind: otogi.MediaSourceExternal, URL: "https://example.com/a.png"}}), []float64{0, 7}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			x, srv, _ := newEffects(t)
+			if _, err := sendText(x, "k", "", "group:G1", c.msg); err != nil {
+				t.Fatal(err)
+			}
+			var types []float64
+			for i := range srv.count() {
+				types = append(types, srv.post(i)["msg_type"].(float64))
+			}
+			if !slices.Equal(types, c.types) {
+				t.Errorf("msg_types %v, want %v", types, c.types)
+			}
+			if paths := strings.Join(srv.pathList(), "\n"); strings.Contains(paths, "media-images") {
+				t.Errorf("media library used: %s", paths)
+			}
+		})
+	}
+}
+
+// Text from outside, such as a video's title, is escaped as Markdown is
+// elsewhere, so what looks like a picture or a line break in it is text:
+// the message has the one picture, where the parts put it.
+func TestMarkdownSegmentsKeepTextAsWritten(t *testing.T) {
+	x, srv, _ := newEffects(t)
+	title := "看 ![x](y) [a](b)\n第二行"
+	msg := otogi.Message{Roots: []otogi.PartID{"t", "i", "u"}, Parts: []otogi.Part{
+		{ID: "t", Kind: otogi.PartText, Text: title},
+		{ID: "i", Kind: otogi.PartMedia, Media: &otogi.Media{Role: otogi.MediaImage, Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: pictureBytes(t, 6, 4, pngOf)}}},
+		{ID: "u", Kind: otogi.PartText, Text: "end"},
+	}}
+	if _, err := sendText(x, "k", "", "group:G1", msg); err != nil {
+		t.Fatal(err)
+	}
+	want := markdown.FormatEscaped(title, nil, userMention) + "\n![image #6px #4px](qqbot-media://image/v1/T1)\nend"
+	if got := markdownOf(srv.post(0)); got != want || strings.Count(got, "](qqbot-media://") != 1 || strings.Contains(got, "![x](y)") {
+		t.Fatalf("content = %q, want %q", got, want)
+	}
+}
+
+// When QQ refuses the message, its picture is deleted from the media
+// library: the message will not need it.
+func TestSendDeletesLibraryImageOnRefusal(t *testing.T) {
+	x, srv, _ := newEffects(t)
+	srv.fail = func(path string, _ map[string]any) (int, string, bool) {
+		if strings.HasSuffix(path, "/messages") {
+			return 400, `{"code":40034102,"message":"no proactive permission"}`, true
+		}
+		return 0, "", false
+	}
+	if _, err := sendText(x, "k", "", "group:G1", textAndPicture("a cat", pictureBytes(t, 6, 4, pngOf), false)); !errors.Is(err, otogi.ErrUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+	if paths := srv.pathList(); paths[len(paths)-1] != "DELETE /v2/media-images/img1/delete" {
+		t.Fatalf("calls = %v", paths)
+	}
+}
+
+// When QQ gives no answer, the picture stays in the media library: QQ may
+// still be sending the message.
+func TestSendKeepsLibraryImageWithoutAnswer(t *testing.T) {
+	x, srv, _ := newEffects(t)
+	x.api.http = &http.Client{Transport: failing{}}
+	if _, err := sendText(x, "k", "", "group:G1", textAndPicture("a cat", pictureBytes(t, 6, 4, pngOf), false)); err == nil {
+		t.Fatal("no error")
+	}
+	if paths := strings.Join(srv.pathList(), "\n"); !strings.Contains(paths, "complete") || strings.Contains(paths, "DELETE") {
+		t.Fatalf("calls = %s", paths)
 	}
 }
