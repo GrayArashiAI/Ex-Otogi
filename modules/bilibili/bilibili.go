@@ -269,12 +269,15 @@ func videoURL(bvid string) string {
 	return "https://www.bilibili.com/video/" + bvid
 }
 
-// writeLink writes a link to video bvid, shown as b23.tv/<bvid>, Bilibili's
-// short address for it, so that QQ on a computer, which shows a card at most
-// about 240 wide, shows the link narrower than the card under it (the full
-// address is about 350).
+// writeLink writes a link to video bvid: b23.tv/<bvid>, Bilibili's short
+// address for it, which redirects to the video's page. It is short, so that
+// QQ on a computer, which shows a card at most about 240 wide, shows it
+// narrower than the card (the full address is about 350), and plain text,
+// which QQ and Telegram make a link themselves: on QQ, text with formatting
+// cannot go in the same message as a picture, and a card with a marked link
+// would go as two messages.
 func writeLink(t *otogi.RichText, bvid string) {
-	t.Mark(otogi.AnnotationLink, videoURL(bvid), func() { t.Write("b23.tv/" + bvid) })
+	t.Write("b23.tv/" + bvid)
 }
 
 // withLink puts a link to video bvid before msg, in the same message.
