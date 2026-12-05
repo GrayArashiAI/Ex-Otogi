@@ -110,12 +110,14 @@ type NotesConfig struct {
 
 // MemoryConfig has an agent keep a memory of each chat it serves.
 type MemoryConfig struct {
-	Provider string              `json:"provider,omitempty" format:"llm-provider" doc:"The provider of the model that takes messages into the memory and picks what the agent recalls; unset is the agent's own."`
-	Model    string              `json:"model,omitempty" format:"llm-model" doc:"That model; unset is the agent's own. Required with provider. A cheap, fast one does."`
-	Thinking string              `json:"thinking,omitempty" enum:"minimal,low,medium,high" format:"llm-thinking" doc:"How much that model thinks; unset is minimal."`
-	Batch    int                 `json:"batch,omitempty" minimum:"20" default:"100" doc:"How many messages out of the agent's sight are taken into its memory at once. Messages about to be pruned are taken however few."`
-	Recall   *MemoryRecallConfig `json:"recall,omitempty" doc:"Before each reply, ask the decision service which of the agent's memories bear on it: those about the people in the chat it sees, and those about the chat itself, up to 60. Up to 3 past the threshold end its turn, in that request alone. Needs the decision module."`
-	Remember bool                `json:"remember,omitempty" doc:"Give the agent remember, to note something at once when someone asks it to remember it or corrects what it remembered, rather than when its batch is taken. The entry says who asked, and is about them; it fades like any other. On Eku's chats, DeepSeek called it for 24 of 24 lines asking it to remember something, and for none of 663 that did not."`
+	Provider   string              `json:"provider,omitempty" format:"llm-provider" doc:"The provider of the model that takes messages into the memory and picks what the agent recalls; unset is the agent's own."`
+	Model      string              `json:"model,omitempty" format:"llm-model" doc:"That model; unset is the agent's own. Required with provider. A cheap, fast one does."`
+	Thinking   string              `json:"thinking,omitempty" enum:"minimal,low,medium,high" format:"llm-thinking" doc:"How much that model thinks; unset is minimal."`
+	Batch      int                 `json:"batch,omitempty" minimum:"20" default:"100" doc:"How many messages out of the agent's sight are taken into its memory at once. Messages about to be pruned are taken however few."`
+	MaxEntries int                 `json:"max_entries,omitempty" minimum:"2" default:"300" doc:"The most entries the agent keeps of a chat, the operator's not counted. Past it, the memory model is asked to merge entries about the same thing, and of those still past compact_to, those that would be forgotten soonest go. Recall sends the whole memory to the memory model, some 26 input tokens an entry."`
+	CompactTo  int                 `json:"compact_to,omitempty" minimum:"1" doc:"How many entries a memory past max_entries is brought down to, by merging, then forgetting; less than max_entries, and unset five sixths of it. Each time is a request to the memory model with the whole memory: the further below max_entries, the less often. When the request fails, the memory is brought down to max_entries only."`
+	Recall     *MemoryRecallConfig `json:"recall,omitempty" doc:"Before each reply, ask the decision service which of the agent's memories bear on it: those about the people in the chat the judgment sees, and those about the chat itself. Up to 3 past the threshold end its turn, in that request alone. Needs the decision module."`
+	Remember   bool                `json:"remember,omitempty" doc:"Give the agent remember, to note something at once when someone asks it to remember it or corrects what it remembered, rather than when its batch is taken. The entry says who asked, and is about them; it fades like any other. On Eku's chats, DeepSeek called it for 24 of 24 lines asking it to remember something, and for none of 663 that did not."`
 }
 
 // MemoryRecallConfig has memories that bear on a reply brought to it.
@@ -128,6 +130,9 @@ const (
 	defaultMemoryThinking = "minimal"
 	defaultMemoryBatch    = 100
 	defaultMemoryRecall   = 0.8
+	// defaultMemoryMaxEntries: 300 of Eku's entries are some 8,000 input
+	// tokens to each recall.
+	defaultMemoryMaxEntries = 300
 )
 
 // memoryOf is a validated memory block.
@@ -135,6 +140,8 @@ type memoryOf struct {
 	provider        llm.Provider
 	model, thinking string
 	batch           int
+	maxEntries      int     // the most entries of the agent's own a book keeps
+	compactTo       int     // what a book past maxEntries is brought down to
 	recall          float64 // how sure a memory must be judged to bear on a reply to be brought to it; 0 brings none
 	remember        bool    // whether the agent has the remember tool
 }
@@ -543,6 +550,13 @@ func (c *Config) profiles(providers func(string) (llm.Provider, error)) ([]*prof
 			}
 			if mem.batch < 20 {
 				refuse(".memory.batch", fmt.Errorf("%d: want at least 20", mc.Batch))
+			}
+			mem.maxEntries = cmp.Or(mc.MaxEntries, defaultMemoryMaxEntries)
+			mem.compactTo = cmp.Or(mc.CompactTo, max(1, mem.maxEntries*5/6))
+			if mem.maxEntries < 2 {
+				refuse(".memory.max_entries", fmt.Errorf("%d: want at least 2", mc.MaxEntries))
+			} else if mem.compactTo < 1 || mem.compactTo >= mem.maxEntries {
+				refuse(".memory.compact_to", fmt.Errorf("%d: want 1 to %d", mc.CompactTo, mem.maxEntries-1))
 			}
 			if mc.Recall != nil {
 				mem.recall = cmp.Or(mc.Recall.Threshold, defaultMemoryRecall)
