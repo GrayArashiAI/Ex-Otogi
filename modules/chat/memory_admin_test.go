@@ -37,7 +37,7 @@ func TestMemoryOperatorsEntriesStay(t *testing.T) {
 		t.Fatalf("book %+v", b)
 	}
 	var changes []memoryChange
-	for i := range memoryMaxEntries {
+	for i := range defaultMemoryMaxEntries {
 		changes = append(changes, memoryChange{entry: memoryEntry{Text: fmt.Sprintf("thing %d", i), People: map[string]string{}, Class: "person", HalfLife: 90, Reviewed: h.now, Created: h.now, Updated: h.now}})
 	}
 	if err := h.m.store.keepMemory(context.Background(), "otogi", chat1, changes, nil); err != nil {
@@ -45,7 +45,7 @@ func TestMemoryOperatorsEntriesStay(t *testing.T) {
 	}
 	h.owned("Alice is the chat's owner", nil)
 	h.remember()
-	if b := h.book(chat1); len(b) != memoryMaxEntries+2 {
+	if b := h.book(chat1); len(b) != defaultMemoryMaxEntries+2 {
 		t.Fatalf("%d entries: the operator's counted toward the limit", len(b))
 	}
 }
