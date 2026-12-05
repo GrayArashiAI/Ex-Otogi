@@ -303,7 +303,7 @@ func TestReplayChime(t *testing.T) {
 	// A chime puts the agent in the conversation: the next judgeHistory
 	// lines are follow-ups' to judge, not chimes'. The replay does not
 	// speak, so this counts the chimes there would be.
-	for _, base := range []float64{0.5, 0.55, 0.6, 0.65} {
+	for _, base := range []float64{0.65, 0.7, 0.75, 0.8, 0.85} {
 		var pass, spoke, spokeChimed, held int
 		last := -judgeHistory - 1
 		for _, g := range got {

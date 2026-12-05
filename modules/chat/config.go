@@ -184,8 +184,8 @@ type StaleConfig struct {
 
 // ChimeConfig configures speaking up unasked.
 type ChimeConfig struct {
-	Threshold float64 `json:"threshold,omitempty" minimum:"0" maximum:"1" default:"0.55" doc:"How sure the judgment must be that the agent would like to add to a message. It rises with how often the agent has spoken up unasked, as judge.follow's does."`
-	Still     float64 `json:"still,omitempty" minimum:"0" maximum:"1" default:"0.5" doc:"While the agent waits for the chat to pause before speaking up, each other message asks whether it still means to: how sure the judgment must be that it does, or it gives up. Lower keeps it waiting through more of the chat."`
+	Threshold float64 `json:"threshold,omitempty" minimum:"0" maximum:"1" default:"0.75" doc:"How sure the judgment must be that a message gives the agent something to add: anything past a reaction, private talk, an argument and the like, whether small talk, a topic it could add to, or something calling for it. It rises with how often the agent has spoken up unasked, as judge.follow's does."`
+	Still     float64 `json:"still,omitempty" minimum:"0" maximum:"1" default:"0.4" doc:"While the agent waits for the chat to pause before speaking up, each other message has the judgment say how sure it is that something is still there for it to add: that the topic has not moved on and nobody has said it. Below this, it gives up. Lower keeps it waiting through more of the chat."`
 }
 
 // BriefConfig configures the judgment asked before each reply.
@@ -214,7 +214,7 @@ type WakeConfig struct {
 // FollowConfig configures answering messages judged to carry on an exchange
 // with the agent.
 type FollowConfig struct {
-	Threshold float64 `json:"threshold,omitempty" minimum:"0" maximum:"1" default:"0.6" doc:"How sure the judgment must be that a message carries on the exchange with the agent. Where the agent has followed up more than 1.3 times as often as the middle member of the conversation has spoken, it rises by 0.1 per time more, up to 0.8; replies the agent was called for do not count."`
+	Threshold float64 `json:"threshold,omitempty" minimum:"0" maximum:"1" default:"0.6" doc:"How sure the judgment must be that a message carries on the exchange with the agent. Where the agent has followed up more than 1.3 times as often as the middle member of the conversation has spoken, it rises by 0.1 per time more, up to 0.9; replies the agent was called for do not count."`
 }
 
 const (
@@ -222,12 +222,17 @@ const (
 	defaultWake = 0.7
 	// defaultFollow is the follow threshold of a follow block that sets none.
 	defaultFollow = 0.6
-	// defaultChime is the chime threshold of a chime block that sets none:
-	// Eku's live value (2026-11-25).
-	defaultChime = 0.55
-	// defaultStill is the still threshold of a chime block that sets none:
-	// the default of Eku's code, whose owner runs it at 0.4.
-	defaultStill = 0.5
+	// defaultChime is the chime threshold of a chime block that sets none.
+	// Of Eku's 290 live chime judgments of 2026-12-01 and 12-02, Gemini
+	// Decision passed 15% at it, as many as at her threshold then; Jev,
+	// asked on 242 of them, 18%.
+	defaultChime = 0.75
+	// defaultStill is the still threshold of a chime block that sets none.
+	// Of Eku's 57 live still judgments of the same days, Gemini Decision
+	// gave up at it on 23%, as many as at her threshold then; Jev on 5%.
+	// Asked any of four ways, on 168, Gemini gave up two to three times as
+	// often as Jev, so it is set by Gemini's.
+	defaultStill = 0.4
 	// defaultLookup is the lookup threshold of a brief block that sets none:
 	// Eku's, live since 2026-11-18.
 	defaultLookup = 0.7
@@ -245,8 +250,8 @@ type profile struct {
 	provider llm.Provider
 	wake     float64 // how sure a judgment must be to wake it; 0 when it is not judged
 	follow   float64 // how sure a judgment must be that a message carries on its exchange; 0 when not judged
-	chime    float64 // how sure a judgment must be that it would like to speak up; 0 when not judged
-	still    float64 // how sure a judgment must be, while it waits to speak up, that it still means to
+	chime    float64 // how sure a judgment must be that a message gives it something to add; 0 when not judged
+	still    float64 // how sure a judgment must be, while it waits to speak up, that something is still there to add
 	// chimeMax is the longest it waits for a chat to pause before speaking
 	// up: chimeHoldMax, or half of timeout, which also bounds the reply.
 	chimeMax time.Duration
