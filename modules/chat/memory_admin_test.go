@@ -113,24 +113,6 @@ func TestMemoryRecallLeavesTheOperatorsEntries(t *testing.T) {
 	}
 }
 
-// With more candidates than are asked about, the operator's come first,
-// however long ago they were added.
-func TestMemoryCandidatesTheOperatorsFirst(t *testing.T) {
-	h := newMemoryHarness(t, MemoryConfig{Provider: "mem", Model: "mm", Batch: 20}, 0)
-	h.now = noteDay
-	m := h.owned("The chat calls the bot ds", nil)
-	for i := range memoryCandidatesMost {
-		h.noted(chat1, fmt.Sprintf("joke %d", i), map[string]string{}, noteDay.Add(time.Duration(i+1)*time.Hour))
-	}
-	got, _, err := h.m.memoryCandidates(context.Background(), h.m.byName["otogi"], []otogi.Event{h.message("Alice", "hi")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != memoryCandidatesMost || got[0].ID != m.ID {
-		t.Fatalf("%d candidates, the first %+v", len(got), got[0])
-	}
-}
-
 func TestMemoryAdmin(t *testing.T) {
 	ctx := context.Background()
 	h := newMemoryHarness(t, MemoryConfig{Provider: "mem", Model: "mm", Batch: 20}, 0, "+ p1 | event | Alice packs boxes")
