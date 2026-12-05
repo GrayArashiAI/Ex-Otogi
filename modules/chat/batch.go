@@ -25,18 +25,29 @@ const coveredThreshold = 0.7
 // as the chat moved on.
 const (
 	// chimePace times the sender's rhythm is the shortest silence that
-	// counts as a pause, for a chime judged certain; one judged less sure
-	// waits longer, 3.8 times the rhythm at the default threshold of 0.55.
-	chimePace = 2
+	// counts as a pause, for a chime scored 1; one scored lower waits
+	// longer, up to chimePace·(1+chimeSpread) times, 3.8, for one just past
+	// its threshold.
+	chimePace   = 2
+	chimeSpread = 0.9
 	// chimeHoldMax is the longest an agent waits to speak up, from the
 	// message it means to add to.
 	chimeHoldMax = 2 * time.Minute
 )
 
 // chimeHold is how long a chat must stay quiet after a message, from a sender
-// typing at rhythm r, for an agent to speak up on a chime judged at score.
-func chimeHold(score float64, r time.Duration) time.Duration {
-	return time.Duration(chimePace * (1 + 2*(1-min(1, max(0, score)))) * float64(r))
+// typing at rhythm r, for an agent to speak up on a chime scored score past
+// threshold, the one it passed. The pause goes by how far past the threshold
+// the score is, not by the score, so that it does not depend on the scale
+// the threshold is set on: at a threshold of 0.55, it is 2·(1+2·(1-score))
+// rhythms, Eku's pause. At a threshold of 1 only a score of 1 passes, and it
+// waits as one does.
+func chimeHold(score, threshold float64, r time.Duration) time.Duration {
+	past := 1.0
+	if threshold < 1 {
+		past = min(1, max(0, (score-threshold)/(1-threshold)))
+	}
+	return time.Duration(chimePace * (1 + chimeSpread*(1-past)) * float64(r))
 }
 
 // A batch is what an agent waiting for senders to finish answers together
@@ -47,9 +58,9 @@ func chimeHold(score float64, r time.Duration) time.Duration {
 // the answer is a reply to a message being handled (a passive reply on QQ),
 // and a restart handles that message again; messages that join return.
 //
-// A message the agent would like to chime in on opens a batch too, which
-// waits for the chat to pause; a message calling the agent meanwhile joins
-// it, and from then on it is a batch the agent was called for.
+// A message that gives the agent enough to chime in on opens a batch too,
+// which waits for the chat to pause; a message calling the agent meanwhile
+// joins it, and from then on it is a batch the agent was called for.
 type batch struct {
 	key     string
 	p       *profile
@@ -70,13 +81,16 @@ type batch struct {
 	// chime is whether the batch waits to speak up unasked: nobody has
 	// called the agent since it opened.
 	chime bool
-	// score is the chime's, which sets how long a pause it waits for, and
-	// latest the longest it waits.
-	score  float64
-	latest time.Time
-	// gaveUp is whether the agent no longer means to speak up: the batch is
-	// not answered. still is the judgment's score when one said so; nil
-	// when the message it meant to add to left the recent chat.
+	// score is the chime's and bar the threshold it passed, which set how
+	// long a pause it waits for, and latest the longest it waits.
+	score, bar float64
+	latest     time.Time
+	// still is the last score of how much is still there to add, of the
+	// messages judged while the agent waits to speak up; nil before any,
+	// and once the message it meant to add to left the recent chat. When
+	// the agent is due, it gives up below p.still. gaveUp is
+	// whether it gave up, for that or because the message left: the batch
+	// is not answered.
 	gaveUp bool
 	still  *float64
 }
@@ -321,8 +335,8 @@ func (m *Module) enter(p *profile, en entry, done float64, known bool, r time.Du
 			return nil
 		}
 		latest := en.at.Add(p.chimeMax)
-		b := &batch{key: key, p: p, entries: []entry{en}, first: en.at, deadline: minTime(en.at.Add(chimeHold(en.j.Score, r)), latest),
-			changed: make(chan struct{}, 1), chime: true, score: en.j.Score, latest: latest}
+		b := &batch{key: key, p: p, entries: []entry{en}, first: en.at, deadline: minTime(en.at.Add(chimeHold(en.j.Score, en.j.Threshold, r)), latest),
+			changed: make(chan struct{}, 1), chime: true, score: en.j.Score, bar: en.j.Threshold, latest: latest}
 		w.open = b
 		return b
 	}
@@ -358,18 +372,24 @@ func (m *Module) enter(p *profile, en entry, done float64, known bool, r time.Du
 }
 
 // stillAnswer is what a judgment said of an agent waiting to speak up, when
-// another message came: whether it still means to (score, when known), or
-// that the message it meant to add to has left the recent chat (gone).
+// another message came: how much is still there for it to add (score, when
+// known), or that the message it meant to add to has left the recent chat
+// (gone).
 type stillAnswer struct {
 	score       float64
 	known, gone bool
 }
 
 // heard is what a message of chat that did not call p, arriving at at from a
-// sender typing at rhythm r, does to p's wait to speak up: the agent gives
-// up when the judgment says it no longer means to, or when the message it
-// meant to add to has left the recent chat; otherwise the pause is waited
-// for from this message. A failed judgment changes nothing.
+// sender typing at rhythm r, does to p's wait to speak up. The agent gives
+// up at once when the message it meant to add to has left the recent chat.
+// Otherwise the message's score is kept, replacing the last, and the pause
+// is waited for from this message, whatever the score: the pause is for the
+// chat to go quiet. When the agent is due, it gives up if the last score,
+// whose judgment saw every message since, is below p.still: one low score
+// along the way does not end the wait, as it did 18 of Eku's 61 waits on
+// 2026-11-30, at scores just under her 0.4. A failed judgment changes
+// nothing: having seen nothing, it does not undo the last score.
 func (m *Module) heard(p *profile, chat string, at time.Time, s stillAnswer, r time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -380,12 +400,11 @@ func (m *Module) heard(p *profile, chat string, at time.Time, s stillAnswer, r t
 	b := w.open
 	switch {
 	case s.gone:
-		b.gaveUp = true
-	case s.known && s.score < p.still:
-		score := s.score
-		b.gaveUp, b.still = true, &score
+		b.gaveUp, b.still = true, nil
 	case s.known:
-		b.deadline = minTime(at.Add(chimeHold(b.score, r)), b.latest)
+		score := s.score
+		b.still = &score
+		b.deadline = minTime(at.Add(chimeHold(b.score, b.bar, r)), b.latest)
 	default:
 		return
 	}
@@ -466,6 +485,11 @@ func (m *Module) run(ctx context.Context, inv otogi.Invocation, b *batch) error 
 		}
 		m.mu.Lock()
 		if time.Now().Before(b.deadline) || b.gaveUp { // a message joined meanwhile, or the agent gave up
+			m.mu.Unlock()
+			continue
+		}
+		if b.chime && b.still != nil && *b.still < b.p.still { // due, with too little left to add
+			b.gaveUp = true
 			m.mu.Unlock()
 			continue
 		}

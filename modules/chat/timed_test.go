@@ -392,10 +392,10 @@ func TestReplayTimed(t *testing.T) {
 }
 
 // scripted answers the judgment by the text of the message asked about: the
-// agent is addressed when named, would like to speak up on a message
-// starting "anyone", and carries on its exchange on a question; it no
-// longer means to speak up once someone says "never mind"; every sender
-// has finished.
+// agent is addressed when named, has something to add to a message
+// starting "anyone", and carries on its exchange on a question; it has
+// nothing left to add once someone says "never mind"; every sender has
+// finished.
 func scripted(id string, req decision.Request) (float64, bool) {
 	text := asked(id, req)
 	sure := func(yes bool) float64 {
@@ -460,11 +460,12 @@ func TestReplayTimedKeepsTheChatsTimes(t *testing.T) {
 		messages   []string
 	}
 	wants := []want{
-		{24, 24, "chime", "", []string{"m2"}},
+		// 0.9 past 0.75: a pause of 2.72 rhythms, the group's 10 seconds.
+		{27.2, 27.2, "chime", "", []string{"m2"}},
 		{42.75, 2.75, "follow", "", []string{"m3"}},
-		// Judged with what comes within wait.min of it, "never mind" has
-		// the agent give up once that is past.
-		{132, 12, "chime", "still", []string{"m14"}},
+		// "never mind" scores little left to add and moves the pause to
+		// after it; due then, the agent gives up on that last score.
+		{157.2, 37.2, "chime", "still", []string{"m14"}},
 		{202.75, 2.75, "decision", "", []string{"m16"}},
 	}
 	var got []want
