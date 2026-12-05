@@ -433,7 +433,9 @@ func TestChimeCalledAsItGivesUp(t *testing.T) {
 func TestChimeHeldByTheShare(t *testing.T) {
 	t.Parallel()
 	d := &decider{answer: chiming(0.8, 0)}
-	h := newChiming(t, d, chimeProfile("luna", 0))
+	pc := chimeProfile("luna", 0)
+	pc.Judge.Chime.Threshold = 0.55
+	h := newChiming(t, d, pc)
 	for i := 1; i <= 4; i++ {
 		h.replayAgent(t, "luna", "chime", fmt.Sprint(i), i)
 	}
@@ -447,16 +449,19 @@ func TestChimeHeldByTheShare(t *testing.T) {
 	if n := h.llm["luna"].count(); n != 0 {
 		t.Fatalf("%d replies before the candidate", n)
 	}
-	// luna 4 chimes, the middle member 2: share 2, threshold
-	// 0.75 + 0.1 × 0.7 = 0.82, past the 0.8 of this one.
+	// luna 4 chimes, faded to 3.48; 4.86 people, a typical member of
+	// 2.06: a share of 1.69 past the 0.77 they allow, the threshold
+	// 0.55 + 0.3 × 0.92 = 0.827, past the 0.8 of this one.
 	held := h.message("Alice", "Alice 3")
 	h.mustHandle(held)
 	if n := h.llm["luna"].count(); n != 0 || waitingToChime(h) {
 		t.Fatalf("%d replies, waiting %v", n, waitingToChime(h))
 	}
 	r := h.host.records[len(h.host.records)-1]
-	if p, _ := r.Payload.(map[string]any); r.Kind != "chat.held" || r.Event != held.ID || p["trigger"] != "chime" || p["score"] != 0.8 || p["base"] != 0.75 ||
-		math.Abs(p["threshold"].(float64)-0.82) > 1e-9 || p["share"] != 2.0 {
+	p, _ := r.Payload.(map[string]any)
+	s, _ := p["share"].(shareOf)
+	if r.Kind != "chat.held" || r.Event != held.ID || p["trigger"] != "chime" || p["score"] != 0.8 || p["base"] != 0.55 ||
+		!near(p["threshold"].(float64), 0.826631863) || !near(s.Ratio, 1.689850861) || !near(s.Allowed, 0.76774465) || !near(s.People, 4.856510666) {
 		t.Fatalf("held record %s %+v", r.Kind, r.Payload)
 	}
 }
