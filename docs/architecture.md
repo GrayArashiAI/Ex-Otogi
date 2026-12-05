@@ -20,7 +20,7 @@ pkg/otogi            ──> standard library only
 - **`internal/adapter/*`:** platform drivers and infrastructure (storage, management HTTP, and so on). Adapters translate I/O. They do not make routing or module decisions.
 - **`cmd/otogi`:** loads configuration, constructs everything, and runs the process lifecycle.
 
-Kernel, modules, and adapters import only `pkg/...` from this repository: `pkg/otogi`, helper libraries for modules such as `pkg/markdown` (Markdown to and from rich text), and contract packages such as `pkg/llm` (language model providers) and `pkg/decision` (yes/no judgments). Third-party libraries are welcome anywhere except `pkg/otogi`, which stays standard-library-only so the module SDK carries no dependency baggage; platform and provider SDKs stay inside their adapter (gotd in `internal/adapter/telegram`, the Gemini SDK in `internal/adapter/gemini`). Sub-packages of one adapter may import each other. depguard rules in `.golangci.yml` enforce this as part of `make lint`. Tests may import collaborators, such as the real kernel, for integration tests.
+Kernel, modules, and adapters import only `pkg/...` from this repository: `pkg/otogi`, helper libraries for modules such as `pkg/markdown` (Markdown to and from rich text), and contract packages such as `pkg/llm` (language model providers) and `pkg/decision` (yes/no judgments and scores). Third-party libraries are welcome anywhere except `pkg/otogi`, which stays standard-library-only so the module SDK carries no dependency baggage; platform and provider SDKs stay inside their adapter (gotd in `internal/adapter/telegram`, the Gemini SDK in `internal/adapter/gemini`). Sub-packages of one adapter may import each other. depguard rules in `.golangci.yml` enforce this as part of `make lint`. Tests may import collaborators, such as the real kernel, for integration tests.
 
 ## Language model providers
 
@@ -28,7 +28,7 @@ Modules that use language models depend only on `pkg/llm`: `Provider.Generate` t
 
 ## Decisions
 
-Modules that ask yes/no questions about a conversation depend only on `pkg/decision`. The decision module (`modules/decision`) provides `decision.Service`, answered by the decision models its settings name, tried in order, each of a `decision.Provider`, such as TypeSafe's (`internal/adapter/typesafe`), built from the `models` section and found by name as language model providers are; a module that asks lists it in `Requires` and looks it up with `otogi.Lookup[decision.Decider]`. The decision module records every request, attributed to the asking module and its event through `otogi.WorkFrom(ctx)`. The chat module asks for agents with `judge` settings: whether a group message no trigger caught is addressed to the agent.
+Modules that ask yes/no questions or scores about a conversation depend only on `pkg/decision`. The decision module (`modules/decision`) provides `decision.Service`, answered by the decision models its settings name, tried in order, each of a `decision.Provider`, such as TypeSafe's (`internal/adapter/typesafe`), built from the `models` section and found by name as language model providers are; a module that asks lists it in `Requires` and looks it up with `otogi.Lookup[decision.Decider]`. The decision module records every request, attributed to the asking module and its event through `otogi.WorkFrom(ctx)`. The chat module asks for agents with `judge` settings: whether a group message no trigger caught is addressed to the agent.
 
 ## Platform types stay in their adapter
 

@@ -44,11 +44,13 @@ type decisionRequest struct {
 	Questions map[string]decisionQuestion `json:"questions"`
 }
 
-// decisionQuestion is a yes/no question ("noul").
+// decisionQuestion is a yes/no question ("noul"), whose criteria are a
+// *decisionCriteria, or a score ("score"), whose criteria are its levels,
+// lowest first.
 type decisionQuestion struct {
-	Type         string            `json:"type"`
-	Instructions string            `json:"instructions"`
-	Criteria     *decisionCriteria `json:"criteria,omitempty"`
+	Type         string `json:"type"`
+	Instructions string `json:"instructions"`
+	Criteria     any    `json:"criteria,omitempty"`
 }
 
 // decisionCriteria says what counts as yes and as no.
@@ -57,10 +59,13 @@ type decisionCriteria struct {
 	False string `json:"false_description,omitempty"`
 }
 
-// decisionReply is the body of an answer.
+// decisionReply is the body of an answer: for each question, Noul, a yes/no
+// question's probability of yes, or Probabilities, a score's probability of
+// each level, by its number.
 type decisionReply struct {
 	Answers map[string]struct {
-		Noul *float64 `json:"noul"`
+		Noul          *float64           `json:"noul"`
+		Probabilities map[string]float64 `json:"probabilities"`
 	} `json:"answers"`
 	Usage struct {
 		Input  int `json:"total_input_tokens"`
@@ -99,7 +104,10 @@ func (p *Provider) Decide(ctx context.Context, model string, req decision.Reques
 	for i, id := range ids {
 		q := req.Questions[id]
 		g := decisionQuestion{Type: "noul", Instructions: q.Instructions}
-		if q.Criteria != nil {
+		switch {
+		case q.Levels != nil:
+			g.Type, g.Criteria = "score", q.Levels
+		case q.Criteria != nil:
 			g.Criteria = &decisionCriteria{True: q.Criteria.True, False: q.Criteria.False}
 		}
 		sentID := "q" + strconv.Itoa(i)
@@ -127,7 +135,14 @@ func (p *Provider) Decide(ctx context.Context, model string, req decision.Reques
 	}
 	answers := make(decision.Answers, len(r.Answers))
 	for sentID, a := range r.Answers {
-		if id, ok := caller[sentID]; ok && a.Noul != nil {
+		id, ok := caller[sentID]
+		switch levels := req.Questions[id].Levels; {
+		case !ok:
+		case levels != nil:
+			if s, ok := decision.Score(a.Probabilities, len(levels)); ok {
+				answers[id] = s
+			}
+		case a.Noul != nil:
 			answers[id] = *a.Noul
 		}
 	}

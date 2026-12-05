@@ -92,6 +92,42 @@ func TestAnswersAndExchange(t *testing.T) {
 	}
 }
 
+// A score goes with its levels as the criteria, lowest first, beside the
+// yes/no questions; its answer comes back as how likely it is past the first
+// level, as decision.Score reads its probabilities. Probabilities that do
+// not fit its levels leave it unanswered.
+func TestScores(t *testing.T) {
+	var got map[string]any
+	p := served(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Errorf("request body: %v", err)
+		}
+		_, _ = io.WriteString(w, `{"model": "jev-1.14.0", "answers": {
+			"chime": {"type": "score", "score": 2.4, "confidence": 0.6, "legend": {"0": "Nothing", "1": "A remark", "2": "A topic", "3": "A call"}, "probabilities": {"0": 0.05, "1": 0.1, "2": 0.25, "3": 0.6}},
+			"still": {"type": "score", "score": 1, "probabilities": {"0": 0.5, "1": 0.5}},
+			"wake": {"type": "noul", "noul": 0.92}}}`)
+	})
+	req := asked()
+	req.Questions["chime"] = decision.Question{Instructions: "How much does m1 give you to add?", Levels: []string{"Nothing", "A remark", "A topic", "A call"}}
+	req.Questions["still"] = decision.Question{Instructions: "How much is still there to add?", Levels: []string{"Moved on", "Near it", "On it"}}
+	answers, _, err := p.Decide(context.Background(), "jev-latest", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	questions := got["questions"].(map[string]any)
+	want := map[string]any{"type": "score", "instructions": "How much does m1 give you to add?", "criteria": []any{"Nothing", "A remark", "A topic", "A call"}}
+	if !reflect.DeepEqual(questions["chime"], want) {
+		t.Errorf("sent the score as %v, want %v", questions["chime"], want)
+	}
+	if wake := questions["wake"].(map[string]any); wake["type"] != "noul" {
+		t.Errorf("sent the yes/no question as %v", wake)
+	}
+	if len(answers) != 2 || answers["chime"] < 0.9499 || answers["chime"] > 0.9501 || answers["wake"] != 0.92 {
+		t.Errorf("answers = %v, want chime 0.95 and wake 0.92, still unanswered", answers)
+	}
+}
+
 // A reply without a model keeps the one asked for.
 func TestModelAskedFor(t *testing.T) {
 	p := served(t, func(w http.ResponseWriter, _ *http.Request) {

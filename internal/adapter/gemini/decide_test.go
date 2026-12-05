@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -116,6 +117,44 @@ func TestDecideSendsTheStateAsTextAndTheQuestionsUnderIDsGeminiTakes(t *testing.
 	}
 	if !strings.Contains(string(questions), `"wake.a1.m1":{"type":"noul","instructions":"Is the last message addressed to Eku?","criteria":{"true_description"`) {
 		t.Errorf("questions recorded under the caller's IDs as sent: %s", questions)
+	}
+}
+
+// A score goes with its levels as the criteria, lowest first, beside a
+// yes/no question; its answer comes back as how likely it is past the first
+// level, as decision.Score reads its probabilities. Probabilities that do
+// not fit its levels leave it unanswered.
+func TestDecideScores(t *testing.T) {
+	t.Parallel()
+	reply := `{"answers":{` +
+		`"q0":{"type":"score","score":1.5,"confidence":0.5,"legend":{"0":"Nothing","1":"A remark","2":"A topic"},"probabilities":{"0":0.1,"1":0.3,"2":0.6}},` +
+		`"q1":{"type":"score","score":1,"probabilities":{"0":0.5,"1":0.5}},` +
+		`"q2":{"type":"noul","noul":0.2}},"usage":{"total_input_tokens":90}}`
+	s := &decisionServer{status: 200, reply: reply}
+	req := decision.Request{State: map[string]any{"history": []string{}}, Questions: map[string]decision.Question{
+		"chime.a1.m1": {Instructions: "How much does m1 give you to add?", Levels: []string{"Nothing", "A remark", "A topic"}},
+		"still.a1.m1": {Instructions: "How much is still there to add?", Levels: []string{"Moved on", "Near it", "On it"}},
+		"wake.a1.m1":  {Instructions: "Is m1 talking to you?"},
+	}}
+	answers, _, err := decisionProvider(t, s).Decide(context.Background(), "gemini-decision-1", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		Questions map[string]map[string]any `json:"questions"`
+	}
+	if err := json.Unmarshal([]byte(s.body.Load().(string)), &sent); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"type": "score", "instructions": "How much does m1 give you to add?", "criteria": []any{"Nothing", "A remark", "A topic"}}
+	if !reflect.DeepEqual(sent.Questions["q0"], want) {
+		t.Errorf("sent the score as %v, want %v", sent.Questions["q0"], want)
+	}
+	if sent.Questions["q2"]["type"] != "noul" {
+		t.Errorf("sent the yes/no question as %v", sent.Questions["q2"])
+	}
+	if len(answers) != 2 || math.Abs(answers["chime.a1.m1"]-0.9) > 1e-9 || answers["wake.a1.m1"] != 0.2 {
+		t.Errorf("answers = %v, want chime 0.9 and wake 0.2, still unanswered", answers)
 	}
 }
 
