@@ -178,18 +178,18 @@ func TestMemoryBroughtFailure(t *testing.T) {
 	}
 }
 
-// With more than 60 candidates, those reviewed last are asked about; with
-// no memory of the chat, or without recall, nothing is asked.
+// Every candidate is asked about, however many; with no memory of the chat,
+// or without recall, nothing is asked.
 func TestMemoryCandidates(t *testing.T) {
 	t.Parallel()
 	d := &decider{answer: memoryScores(nil)}
 	h := newJudged(t, d, bringer(), ProfileConfig{Name: "sol", Keywords: []string{"sol"}, Provider: "sol", Model: "m", Memory: &MemoryConfig{}})
-	for i := range memoryCandidatesMost + 1 {
+	for i := range 100 {
 		h.noted(chat1, fmt.Sprintf("joke %d", i), map[string]string{}, noteDay.Add(time.Duration(i)*time.Minute))
 	}
 	h.mustHandle(h.message("Alice", "otogi hi"))
 	req := d.requests[0]
-	if _, ok := req.Questions["m1"]; ok || len(req.Questions) != memoryCandidatesMost {
+	if _, ok := req.Questions["m1"]; !ok || len(req.Questions) != 100 {
 		t.Fatalf("%d questions, the oldest among them: %v", len(req.Questions), ok)
 	}
 	h.host.lists[[2]string{"otogi", "telegram:chat:2"}] = "test"
@@ -205,9 +205,7 @@ func TestMemoryCandidates(t *testing.T) {
 }
 
 // Memories are asked about only for the people in the recent chat the
-// judgment sees, its last ten messages, however far back the agent sees;
-// with more than 60, those about who sent the batch come before those
-// reviewed last.
+// judgment sees, its last ten messages, however far back the agent sees.
 func TestMemoryCandidatesTheJudgmentSees(t *testing.T) {
 	t.Parallel()
 	d := &decider{answer: memoryScores(nil)}
@@ -224,21 +222,6 @@ func TestMemoryCandidatesTheJudgmentSees(t *testing.T) {
 	asked := d.requests[0].Questions
 	if _, ok := asked["m1"]; ok || len(asked) != 1 {
 		t.Fatalf("asked about %v: want Bob's only, Carol eleven messages back", slices.Collect(maps.Keys(asked)))
-	}
-
-	d = &decider{answer: memoryScores(nil)}
-	h = newJudged(t, d, bringer())
-	h.noted(chat1, "Alice knits", map[string]string{"user:Alice": "Alice"}, noteDay)
-	for i := range memoryCandidatesMost + 1 {
-		h.noted(chat1, fmt.Sprintf("joke %d", i), map[string]string{}, noteDay.Add(time.Duration(i+1)*time.Minute))
-	}
-	h.mustHandle(h.message("Alice", "otogi hi"))
-	asked = d.requests[0].Questions
-	_, alice := asked["m1"]
-	_, oldest := asked["m2"]
-	_, next := asked["m3"]
-	if len(asked) != memoryCandidatesMost || !alice || oldest || next {
-		t.Fatalf("%d questions: Alice's %v, the two oldest jokes %v %v", len(asked), alice, oldest, next)
 	}
 }
 

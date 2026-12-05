@@ -19,16 +19,10 @@ import (
 	"github.com/TundraWork/Ex-Otogi/pkg/otogi"
 )
 
-const (
-	// memoryCandidatesMost is the most memories one request before a reply
-	// asks about: some 81 input tokens each, so 60 add about 5,000. Eku's
-	// main group has some 30 to 40 about the people present.
-	memoryCandidatesMost = 60
-	// memoryBringMost is the most memories brought to one reply: of the 42
-	// rounds on Eku's chats that brought any, 26 brought 1, 11 brought 2,
-	// and 5 brought 3 or more.
-	memoryBringMost = 3
-)
+// memoryBringMost is the most memories brought to one reply: of the 42
+// rounds on Eku's chats that brought any, 26 brought 1, 11 brought 2, and 5
+// brought 3 or more.
+const memoryBringMost = 3
 
 // broughtHeader opens the note of the memories brought to a reply.
 const broughtHeader = "From your memory of this chat, what may bear on this, each with the date it was noted. It may be out of date: where someone now says otherwise, go by what they say."
@@ -67,11 +61,10 @@ func memoryQuestion(id string) decision.Question {
 // before it answers them: the entries about the people who sent es or one
 // of the last judgeHistory messages, the recent chat the judgment sees
 // (within what the agent sees), and those about no one, the chat's own;
-// with more than memoryCandidatesMost, the operator's first, then those
-// about the people who sent es, then those reviewed last. People further
-// back than the judgment sees could only be judged by name: on Eku's chats,
-// reading the recent chat as far as the agent sees (30 messages) asked
-// about 48 memories a reply, at 81 tokens each, and kept to what the
+// all of them, at some 81 input tokens each, as the book's size bounds
+// them. People further back than the judgment sees could only be judged by
+// name: on Eku's chats, reading the recent chat as far as the agent sees
+// (30 messages) asked about 48 memories a reply, and kept to what the
 // judgment sees, 29. remembers is whether p remembers anything of the chat
 // at all.
 func (m *Module) memoryCandidates(ctx context.Context, p *profile, es []otogi.Event) (candidates []memoryEntry, remembers bool, err error) {
@@ -80,9 +73,9 @@ func (m *Module) memoryCandidates(ctx context.Context, p *profile, es []otogi.Ev
 	if err != nil || len(book) == 0 {
 		return nil, false, err
 	}
-	senders, present := map[string]bool{}, map[string]bool{}
+	present := map[string]bool{}
 	for _, e := range es {
-		senders[string(e.Actor.ID)], present[string(e.Actor.ID)] = true, true
+		present[string(e.Actor.ID)] = true
 	}
 	if p.context > 0 {
 		recent, err := m.store.newest(ctx, to, min(p.context, judgeHistory))
@@ -105,34 +98,6 @@ func (m *Module) memoryCandidates(ctx context.Context, p *profile, es []otogi.Ev
 		if about {
 			out = append(out, e)
 		}
-	}
-	if len(out) > memoryCandidatesMost {
-		// The operator's are few, added one by one, and meant to be used.
-		aboutSenders := func(e memoryEntry) bool {
-			for id := range e.People {
-				if senders[id] {
-					return true
-				}
-			}
-			return false
-		}
-		slices.SortStableFunc(out, func(a, b memoryEntry) int {
-			if a.kept() != b.kept() {
-				if a.kept() {
-					return -1
-				}
-				return 1
-			}
-			if x, y := aboutSenders(a), aboutSenders(b); x != y {
-				if x {
-					return -1
-				}
-				return 1
-			}
-			return b.Reviewed.Compare(a.Reviewed)
-		})
-		out = out[:memoryCandidatesMost]
-		slices.SortFunc(out, func(a, b memoryEntry) int { return cmp.Compare(a.ID, b.ID) })
 	}
 	return out, true, nil
 }
