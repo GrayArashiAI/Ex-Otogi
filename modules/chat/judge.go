@@ -225,6 +225,8 @@ func (m *Module) judge(ctx context.Context, es []otogi.Event, until time.Time) (
 	for p := range stillOn {
 		if s, ok := answers[stillID(ids[p])]; ok && err == nil {
 			still[p] = stillAnswer{score: s, known: true}
+		} else if _, gone := still[p]; !gone {
+			still[p] = stillAnswer{} // not known, but a message all the same: the wait counts it
 		}
 	}
 	for i := range out {

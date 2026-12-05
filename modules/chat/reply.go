@@ -58,6 +58,9 @@ type batchInfo struct {
 	// judgment was that it still meant to; nil for a gave-up wait whose
 	// message left the recent chat, and for every other batch.
 	still *float64
+	// heard is, for a wait to speak up, how many messages not calling the
+	// agent came while it waited.
+	heard int
 }
 
 // respond has a.p answer a.msgs, continuing from turn a.parent (0 for a new
@@ -952,6 +955,9 @@ func (m *Module) record(ctx context.Context, a ask, ids []int64, out llm.RunResu
 		}
 		if b.still != nil {
 			batch["still"] = *b.still
+		}
+		if b.heard > 0 {
+			batch["heard"] = b.heard
 		}
 		payload["batch"] = batch
 	}

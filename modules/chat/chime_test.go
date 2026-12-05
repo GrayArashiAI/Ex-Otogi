@@ -404,8 +404,99 @@ func TestHeardMovesThePause(t *testing.T) {
 	}
 }
 
+// Six messages after the one the agent means to add to (judge.chime.within,
+// unset), it speaks without waiting for a pause, as a busy chat does not
+// pause; a failed judgment counts all the same.
+func TestHeardSpeaksWithin(t *testing.T) {
+	t.Parallel()
+	h := newChiming(t, &decider{}, chimeProfile("luna", 0))
+	p := h.m.profiles[0]
+	if p.chimeWithin != defaultChimeWithin {
+		t.Fatalf("within %d, want %d", p.chimeWithin, defaultChimeWithin)
+	}
+	t0 := time.Now()
+	b := &batch{key: p.Name + "\x00" + group, p: p, entries: []entry{{e: h.message("Alice", "x"), at: t0}}, first: t0, deadline: t0.Add(time.Second),
+		changed: make(chan struct{}, 1), chime: true, score: 0.9, bar: 0.75, latest: t0.Add(time.Minute)}
+	h.m.mu.Lock()
+	h.m.waits[b.key] = &waiting{open: b}
+	h.m.mu.Unlock()
+	deadline := func() time.Time {
+		h.m.mu.Lock()
+		defer h.m.mu.Unlock()
+		return b.deadline
+	}
+	for i := 1; i < defaultChimeWithin; i++ {
+		at := t0.Add(time.Duration(i) * time.Second)
+		h.m.heard(p, group, at, stillAnswer{score: 0.8, known: true}, 10*time.Second)
+		if want := at.Add(chimeHold(0.9, 0.75, 10*time.Second)); !deadline().Equal(want) {
+			t.Fatalf("message %d: deadline %v after t0, want the pause, %v", i, deadline().Sub(t0), want.Sub(t0))
+		}
+	}
+	sixth := t0.Add(6 * time.Second)
+	h.m.heard(p, group, sixth, stillAnswer{}, 10*time.Second)
+	if !deadline().Equal(sixth) {
+		t.Fatalf("deadline %v after t0, want the sixth message, 6s", deadline().Sub(t0))
+	}
+	// Its record says how many messages came.
+	if err := h.m.giveUp(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	if rec := lastReply(h); batchOf(t, rec)["heard"] != defaultChimeWithin {
+		t.Fatalf("record %+v", rec)
+	}
+}
+
+// A message whose judgment failed still counts towards judge.chime.within:
+// it came, and the chat moved on. With within 2, the second such message has
+// the agent speak up without waiting for a pause, and its record says two
+// came.
+func TestChimeWithinCountsFailedJudgments(t *testing.T) {
+	t.Parallel()
+	d := &decider{answer: chiming(0.9, 0)}
+	pc := chimeProfile("luna", 0)
+	pc.Judge.Chime.Within = 2
+	h := newChiming(t, d, pc)
+	first := h.message("Alice", "anyone tried the new Unity?")
+	errc := make(chan error, 1)
+	go func() { errc <- h.handle(first) }()
+	eventually(t, "the wait to start", func() bool { return waitingToChime(h) })
+	d.mu.Lock()
+	d.err = errors.New("decision service unavailable")
+	d.mu.Unlock()
+	h.mustHandle(h.message("Bob", "anyway, dinner?"))
+	h.mustHandle(h.message("Carol", "pasta again"))
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	if n := h.llm["luna"].count(); n != 1 {
+		t.Fatalf("%d replies", n)
+	}
+	if b := batchOf(t, lastReply(h)); b["heard"] != 2 {
+		t.Fatalf("batch %+v", b)
+	}
+}
+
+// judge.chime.within keeps the message the agent means to add to among the
+// last ten the judgments see: 1 to 9, unset taking 6.
+func TestChimeWithinRange(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		within int
+		ok     bool
+	}{{-1, false}, {0, true}, {1, true}, {9, true}, {10, false}} {
+		pc := chimeProfile("luna", 0)
+		pc.Judge.Chime.Within = c.within
+		_, err := New(Config{Profiles: []ProfileConfig{pc}}, func(string) (llm.Provider, error) { return &provider{}, nil }, nil)
+		var se *otogi.SettingError
+		if refused := errors.As(err, &se) && se.Path == "profiles[0].judge.chime.within"; refused == c.ok || (err != nil && !refused) {
+			t.Errorf("within %d: err %v, want ok %v", c.within, err, c.ok)
+		}
+	}
+}
+
 // A call that comes just as a message judged with it has the agent give up
-// is answered: the batch becomes one the agent was called for.
+// is answered: the batch becomes one the agent was called for, and no longer
+// counts the messages that came while it waited to speak up.
 func TestChimeCalledAsItGivesUp(t *testing.T) {
 	t.Parallel()
 	h := newChiming(t, &decider{answer: chiming(0.9, 0.2)}, chimeProfile("luna", 0.7))
@@ -423,7 +514,8 @@ func TestChimeCalledAsItGivesUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := lastReply(h)
-	if n := h.llm["luna"].count(); n != 1 || rec["skipped"] != nil || rec["trigger"] != "decision" || !slices.Equal(batchOf(t, rec)["messages"].([]string), []string{"m1", "m2"}) {
+	if n := h.llm["luna"].count(); n != 1 || rec["skipped"] != nil || rec["trigger"] != "decision" || !slices.Equal(batchOf(t, rec)["messages"].([]string), []string{"m1", "m2"}) ||
+		batchOf(t, rec)["heard"] != nil {
 		t.Fatalf("%d replies, record %+v", n, rec)
 	}
 }

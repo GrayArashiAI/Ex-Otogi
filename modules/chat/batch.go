@@ -93,6 +93,9 @@ type batch struct {
 	// is not answered.
 	gaveUp bool
 	still  *float64
+	// heard is how many messages not calling the agent came while it waited
+	// to speak up: at p.chimeWithin it speaks without waiting for a pause.
+	heard int
 }
 
 // entry is a message in a batch.
@@ -346,7 +349,7 @@ func (m *Module) enter(p *profile, en entry, done float64, known bool, r time.Du
 			// agent was called for, waited for from this message. A
 			// message judged with this one may have just had the agent
 			// give up; the call is answered all the same.
-			b.chime, b.first, b.gaveUp, b.still = false, en.at, false, nil
+			b.chime, b.first, b.gaveUp, b.still, b.heard = false, en.at, false, nil, 0
 		}
 		// Messages judged together reach here in no particular order: the
 		// one that arrived last sets when the batch is due, as its sender
@@ -385,11 +388,13 @@ type stillAnswer struct {
 // up at once when the message it meant to add to has left the recent chat.
 // Otherwise the message's score is kept, replacing the last, and the pause
 // is waited for from this message, whatever the score: the pause is for the
-// chat to go quiet. When the agent is due, it gives up if the last score,
-// whose judgment saw every message since, is below p.still: one low score
-// along the way does not end the wait, as it did 18 of Eku's 61 waits on
-// 2026-11-30, at scores just under her 0.4. A failed judgment changes
-// nothing: having seen nothing, it does not undo the last score.
+// chat to go quiet; once p.chimeWithin messages have come, it is due at
+// once, as a busy chat does not pause. When the agent is due, it gives up if
+// the last score, whose judgment saw every message since, is below p.still:
+// one low score along the way does not end the wait, as it did 18 of Eku's
+// 61 waits on 2026-11-30, at scores just under her 0.4. A failed judgment
+// counts the message and changes nothing else: having seen nothing, it does
+// not undo the last score.
 func (m *Module) heard(p *profile, chat string, at time.Time, s stillAnswer, r time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -398,12 +403,17 @@ func (m *Module) heard(p *profile, chat string, at time.Time, s stillAnswer, r t
 		return
 	}
 	b := w.open
+	b.heard++
+	if s.known {
+		score := s.score
+		b.still = &score
+	}
 	switch {
 	case s.gone:
 		b.gaveUp, b.still = true, nil
+	case b.heard >= p.chimeWithin:
+		b.deadline = minTime(b.deadline, at)
 	case s.known:
-		score := s.score
-		b.still = &score
 		b.deadline = minTime(at.Add(chimeHold(b.score, b.bar, r)), b.latest)
 	default:
 		return
@@ -502,7 +512,7 @@ func (m *Module) run(ctx context.Context, inv otogi.Invocation, b *batch) error 
 	w.open = nil
 	done := make(chan struct{})
 	w.replying = done
-	entries, previous := b.entries, w.last
+	entries, previous, heard := b.entries, w.last, b.heard
 	w.last = spoken{from: time.Now()}
 	m.mu.Unlock()
 	waited := time.Since(b.first)
@@ -518,7 +528,7 @@ func (m *Module) run(ctx context.Context, inv otogi.Invocation, b *batch) error 
 		close(done)
 	}()
 	var err error
-	text, err = m.answerBatch(ctx, inv, b.p, entries, previous, waited)
+	text, err = m.answerBatch(ctx, inv, b.p, entries, previous, batchInfo{waited: waited, heard: heard})
 	return err
 }
 
@@ -528,7 +538,7 @@ func (m *Module) run(ctx context.Context, inv otogi.Invocation, b *batch) error 
 func (m *Module) giveUp(ctx context.Context, b *batch) error {
 	m.drop(b)
 	m.mu.Lock()
-	info := &batchInfo{waited: time.Since(b.first), still: b.still}
+	info := &batchInfo{waited: time.Since(b.first), still: b.still, heard: b.heard}
 	entries := slices.Clone(b.entries)
 	m.mu.Unlock()
 	for _, en := range entries {
@@ -551,10 +561,10 @@ func (m *Module) drop(b *batch) {
 // answerBatch has p answer entries, after leaving out those that arrived
 // during the previous reply when that reply already did for them; it returns
 // what the agent said.
-func (m *Module) answerBatch(ctx context.Context, inv otogi.Invocation, p *profile, entries []entry, previous spoken, waited time.Duration) (string, error) {
+func (m *Module) answerBatch(ctx context.Context, inv otogi.Invocation, p *profile, entries []entry, previous spoken, base batchInfo) (string, error) {
 	entries = slices.Clone(entries)
 	slices.SortStableFunc(entries, func(a, b entry) int { return a.at.Compare(b.at) })
-	info := &batchInfo{waited: waited}
+	info := &base
 	during := func(en entry) bool { return previous.during(en.at) }
 	var told *briefing
 	if slices.ContainsFunc(entries, during) {
