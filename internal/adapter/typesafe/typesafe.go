@@ -1,6 +1,6 @@
 // Package typesafe is TypeSafe's decision models, such as Jev, as a
-// decision.Provider: one request per decision, yes/no questions about a
-// state answered with calibrated probabilities.
+// decision.Provider: one request per decision, questions about a state,
+// yes/no or scores, answered with calibrated probabilities.
 package typesafe
 
 import (
@@ -62,11 +62,12 @@ type request struct {
 	Questions map[string]question `json:"questions"`
 }
 
-// question is a yes/no question ("noul").
+// question is a yes/no question ("noul"), whose criteria are a *criteria,
+// or a score ("score"), whose criteria are its levels, lowest first.
 type question struct {
-	Type         string    `json:"type"`
-	Instructions string    `json:"instructions"`
-	Criteria     *criteria `json:"criteria,omitempty"`
+	Type         string `json:"type"`
+	Instructions string `json:"instructions"`
+	Criteria     any    `json:"criteria,omitempty"`
 }
 
 // criteria says what counts as yes and as no.
@@ -82,10 +83,12 @@ type reply struct {
 	Usage   decision.Usage    `json:"usage"`
 }
 
-// answer is one question's answer; Noul is the probability of yes.
+// answer is one question's answer: Noul, a yes/no question's probability of
+// yes; Probabilities, a score's probability of each level, by its number.
 type answer struct {
-	Type string   `json:"type"`
-	Noul *float64 `json:"noul"`
+	Type          string             `json:"type"`
+	Noul          *float64           `json:"noul"`
+	Probabilities map[string]float64 `json:"probabilities"`
 }
 
 // failure is the body of an error.
@@ -107,7 +110,10 @@ func (p *Provider) Decide(ctx context.Context, model string, req decision.Reques
 	questions := make(map[string]question, len(req.Questions))
 	for id, q := range req.Questions {
 		tq := question{Type: "noul", Instructions: q.Instructions}
-		if q.Criteria != nil {
+		switch {
+		case q.Levels != nil:
+			tq.Type, tq.Criteria = "score", q.Levels
+		case q.Criteria != nil:
 			tq.Criteria = &criteria{True: q.Criteria.True, False: q.Criteria.False}
 		}
 		questions[id] = tq
@@ -138,7 +144,11 @@ func (p *Provider) Decide(ctx context.Context, model string, req decision.Reques
 	}
 	answers := make(decision.Answers, len(r.Answers))
 	for id, a := range r.Answers {
-		if a.Noul != nil {
+		if levels := req.Questions[id].Levels; levels != nil {
+			if s, ok := decision.Score(a.Probabilities, len(levels)); ok {
+				answers[id] = s
+			}
+		} else if a.Noul != nil {
 			answers[id] = *a.Noul
 		}
 	}
