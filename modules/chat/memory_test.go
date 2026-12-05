@@ -590,29 +590,170 @@ func TestMemoryKeepsLongerWhatComesUpAgain(t *testing.T) {
 	}
 }
 
-// A book over memoryMaxEntries loses those that would be forgotten soonest.
-func TestMemoryKeepsAtMostItsLimit(t *testing.T) {
-	h := newMemoryHarness(t, MemoryConfig{Provider: "mem", Model: "mm", Batch: 20}, 0, "none")
+// keep stores entries in chat:1's book, as the agent's own.
+func (h *harness) keep(es ...memoryEntry) {
+	h.t.Helper()
 	var changes []memoryChange
-	for i := range memoryMaxEntries + 2 {
-		e := memoryEntry{Text: fmt.Sprintf("thing %d", i), People: map[string]string{}, Class: "person", HalfLife: 90, Reviewed: h.now, Created: h.now, Updated: h.now}
-		if i < 2 {
-			e.Class, e.HalfLife = "event", 7
+	for _, e := range es {
+		if e.People == nil {
+			e.People = map[string]string{}
 		}
 		changes = append(changes, memoryChange{entry: e})
 	}
 	if err := h.m.store.keepMemory(context.Background(), "otogi", chat1, changes, nil); err != nil {
-		t.Fatal(err)
+		h.t.Fatal(err)
+	}
+}
+
+// A book past max_entries with nothing to merge is brought down to
+// compact_to, losing those that would be forgotten soonest.
+func TestMemoryKeepsAtMostItsLimit(t *testing.T) {
+	h := newMemoryHarness(t, MemoryConfig{Provider: "mem", Model: "mm", Batch: 20, MaxEntries: 10, CompactTo: 7}, 0, "none")
+	for i := range 11 {
+		e := memoryEntry{Text: fmt.Sprintf("thing %d", i), Class: "person", HalfLife: 90, Reviewed: h.now, Created: h.now, Updated: h.now}
+		if i < 2 {
+			e.Class, e.HalfLife = "event", 7
+		}
+		h.keep(e)
 	}
 	h.remember()
 	b := h.book(chat1)
-	if len(b) != memoryMaxEntries || b[0].Text != "thing 2" {
+	if len(b) != 7 || b[0].Text != "thing 4" {
 		t.Fatalf("%d entries, first %+v", len(b), b[0])
 	}
 	recs := h.memoryRecords()
-	gone, _ := payloadOf(recs[len(recs)-1])["deleted"].([]map[string]any)
-	if len(gone) != 2 || gone[0]["why"] != "over the limit" {
-		t.Fatalf("record %+v", recs[len(recs)-1])
+	if p := payloadOf(recs[0]); p["action"] != "compact" || recs[0].Outcome != "ok" || p["before"].(map[string]int)["entries"] != 11 {
+		t.Fatalf("compaction record %+v", recs[0])
+	}
+	gone, _ := payloadOf(recs[1])["deleted"].([]map[string]any)
+	if len(gone) != 4 || gone[0]["text"] != "thing 0" || gone[0]["why"] != "over the limit" {
+		t.Fatalf("record %+v", recs[1])
+	}
+}
+
+// A book past max_entries has the memory model merge entries of one class,
+// shown its own entries only and told how many it keeps. A merged entry is
+// about everyone its entries were about, and keeps the clarity of the one
+// that would be forgotten last, unreviewed. What is not a merge of one
+// class and the same people (an entry about no one goes with any) is
+// recorded and not made; what the merges leave past compact_to, those
+// forgotten soonest, goes.
+func TestMemoryCompacts(t *testing.T) {
+	h := newMemoryHarness(t, MemoryConfig{Provider: "mem", Model: "mm", Batch: 20, MaxEntries: 7, CompactTo: 5}, 0,
+		"= 1 2 | Alice drinks tea every morning\n= 3 4 | Bob sails from Oslo\n- 5\n= 1 9 | nothing\n= 6 7 | Dan and Erin play chess\n= 6 8 | Dan plays chess and won a cup")
+	week := h.now.Add(-7 * 24 * time.Hour)
+	day := h.now.Add(-24 * time.Hour)
+	h.keep(
+		memoryEntry{Text: "Alice likes tea", People: map[string]string{"user:Alice": "Alice"}, Class: "person", HalfLife: 90, Reviewed: week, Created: week, Updated: week},
+		memoryEntry{Text: "Alice and Carol drink tea daily", People: map[string]string{"user:Alice": "Alice", "user:Carol": "Carol"}, Class: "person", HalfLife: 120, Reviewed: day, Created: day, Updated: day},
+		memoryEntry{Text: "Bob sails on Sunday", People: map[string]string{"user:Bob": "Bob"}, Class: "event", HalfLife: 7, Reviewed: day, Created: day, Updated: day},
+		memoryEntry{Text: "Bob lives in Oslo", People: map[string]string{"user:Bob": "Bob"}, Class: "person", HalfLife: 90, Reviewed: day, Created: day, Updated: day},
+		memoryEntry{Text: "The chat says gm", Class: "group", HalfLife: 60, Reviewed: day, Created: day, Updated: day},
+		memoryEntry{Text: "Dan plays chess", People: map[string]string{"user:Dan": "Dan"}, Class: "person", HalfLife: 90, Reviewed: day, Created: day, Updated: day},
+		memoryEntry{Text: "Erin plays chess", People: map[string]string{"user:Erin": "Erin"}, Class: "person", HalfLife: 90, Reviewed: day, Created: day, Updated: day},
+		memoryEntry{Text: "Dan won a chess cup", Class: "person", HalfLife: 90, Reviewed: day, Created: day, Updated: day},
+	)
+	h.owned("The chat calls the bot ds", nil)
+	h.remember()
+
+	req := h.llm["mem"].requests[0]
+	if !strings.Contains(req.System, "has 8 entries") || !strings.Contains(req.System, "past 5,") {
+		t.Errorf("system prompt %q", req.System)
+	}
+	if text := section(req, memoryNowHeader); strings.Contains(text, "calls the bot") || !strings.Contains(text, "8. [") {
+		t.Errorf("the request showed %q", text)
+	}
+	b := h.book(chat1)
+	var texts []string
+	for _, e := range b {
+		texts = append(texts, e.Text)
+	}
+	if want := []string{"Alice drinks tea every morning", "Bob lives in Oslo", "The chat says gm", "Dan plays chess and won a cup", "Erin plays chess", "The chat calls the bot ds"}; !slices.Equal(texts, want) {
+		t.Fatalf("book %q, want %q", texts, want)
+	}
+	tea := b[0]
+	if tea.ID != 1 || tea.HalfLife != 120 || !tea.Reviewed.Equal(day) || !tea.Created.Equal(week) || len(tea.People) != 2 {
+		t.Errorf("merged entry %+v: want entry 2's half-life and review, entry 1's noting, and both people", tea)
+	}
+	if chess := b[3]; len(chess.People) != 1 || chess.People["user:Dan"] != "Dan" {
+		t.Errorf("merged entry %+v: want Dan", chess)
+	}
+	recs := h.memoryRecords()
+	recs = recs[len(recs)-2:]
+	p := payloadOf(recs[0])
+	merged, _ := p["merged"].([]map[string]any)
+	bad, _ := p["unrecognized"].([]map[string]string)
+	if p["action"] != "compact" || len(merged) != 2 || merged[0]["into"] != int64(1) || merged[1]["into"] != int64(6) ||
+		!slices.Equal(p["mixed"].([]string), []string{"= 3 4 | Bob sails from Oslo", "= 6 7 | Dan and Erin play chess"}) ||
+		!slices.Equal(p["missing"].([]string), []string{"= 1 9 | nothing"}) ||
+		len(bad) != 1 || bad[0]["line"] != "- 5" || p["after"].(map[string]int)["entries"] != 6 {
+		t.Fatalf("compaction record %+v", p)
+	}
+	gone, _ := payloadOf(recs[1])["deleted"].([]map[string]any)
+	if len(gone) != 1 || gone[0]["text"] != "Bob sails on Sunday" {
+		t.Fatalf("forget record %+v", recs[1])
+	}
+}
+
+// When the compaction fails, or its answer is unusable, the book is
+// brought down to max_entries only.
+func TestMemoryCompactionFails(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		resp string
+	}{{"request", errors.New("down"), "none"}, {"unusable", nil, "I would merge a few."}} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newMemoryHarness(t, MemoryConfig{Provider: "mem", Model: "mm", Batch: 20, MaxEntries: 10, CompactTo: 7}, 0, c.resp)
+			h.llm["mem"].errs = []error{c.err}
+			for i := range 12 {
+				h.keep(memoryEntry{Text: fmt.Sprintf("thing %d", i), Class: "person", HalfLife: 90, Reviewed: h.now, Created: h.now, Updated: h.now})
+			}
+			h.remember()
+			if b := h.book(chat1); len(b) != 10 {
+				t.Fatalf("%d entries", len(b))
+			}
+			recs := h.memoryRecords()
+			if p := payloadOf(recs[0]); p["action"] != "compact" || recs[0].Outcome != "error" || p["failure"] != c.name {
+				t.Fatalf("compaction record %+v %+v", recs[0].Outcome, p)
+			}
+		})
+	}
+}
+
+// max_entries is at least 2, and compact_to below it, unset five sixths of
+// it.
+func TestMemoryLimits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		max, to int
+		refused string
+		wantTo  int
+		wantMax int
+	}{
+		{0, 0, "", 250, 300},
+		{10, 0, "", 8, 10},
+		{2, 0, "", 1, 2},
+		{10, 9, "", 9, 10},
+		{1, 0, "max_entries", 0, 0},
+		{-5, 0, "max_entries", 0, 0},
+		{10, 10, "compact_to", 0, 0},
+		{0, 300, "compact_to", 0, 0},
+		{10, -1, "compact_to", 0, 0},
+	} {
+		pc := ProfileConfig{Name: "otogi", Keywords: []string{"otogi"}, Provider: "otogi", Model: "m", Memory: &MemoryConfig{MaxEntries: c.max, CompactTo: c.to}}
+		m, err := New(Config{Profiles: []ProfileConfig{pc}}, func(string) (llm.Provider, error) { return &provider{}, nil }, nil)
+		var se *otogi.SettingError
+		switch {
+		case c.refused != "":
+			if !errors.As(err, &se) || se.Path != "profiles[0].memory."+c.refused {
+				t.Errorf("max %d, to %d: err %v, want %s refused", c.max, c.to, err, c.refused)
+			}
+		case err != nil:
+			t.Errorf("max %d, to %d: %v", c.max, c.to, err)
+		case m.profiles[0].memory.maxEntries != c.wantMax || m.profiles[0].memory.compactTo != c.wantTo:
+			t.Errorf("max %d, to %d: got %d and %d", c.max, c.to, m.profiles[0].memory.maxEntries, m.profiles[0].memory.compactTo)
+		}
 	}
 }
 

@@ -68,11 +68,6 @@ const (
 	// one reviewed just before hardly anything.
 	memoryMentionBoost = 3
 	memoryRecallBoost  = 1
-	// memoryMaxEntries is the most entries a book keeps; past it, those that
-	// would be forgotten soonest go. A recall sends the whole book to the
-	// memory model, about 26 input tokens an entry at Eku's: 300 is some
-	// 8,000.
-	memoryMaxEntries = 300
 )
 
 // clarity is how clearly e is remembered at t, 1 when just reviewed. The
@@ -164,8 +159,9 @@ func (m *Module) remember(ctx context.Context, _ otogi.Invocation) error {
 }
 
 // forgetFaded deletes, in every book of an agent that keeps a memory, the
-// entries faded under memoryForgetBelow, and, of a book still over
-// memoryMaxEntries, those that would be forgotten soonest.
+// entries faded under memoryForgetBelow, and brings a book still over its
+// max entries down to its compact_to: merging entries about the same thing,
+// then forgetting those that would be forgotten soonest.
 func (m *Module) forgetFaded(ctx context.Context) error {
 	for _, p := range m.profiles {
 		if p.memory == nil {
@@ -209,12 +205,24 @@ func (m *Module) forget(ctx context.Context, p *profile, to otogi.Destination) e
 			kept = append(kept, e)
 		}
 	}
-	if len(kept) > memoryMaxEntries {
-		slices.SortStableFunc(kept, func(a, b memoryEntry) int { return cmp.Compare(daysLeft(a, started), daysLeft(b, started)) })
-		for _, e := range kept[:len(kept)-memoryMaxEntries] {
-			drop(e, "over the limit")
+	if len(kept) > p.memory.maxEntries {
+		// Without the merges, when the request fails, only down to the
+		// limit: the next batch past it asks again.
+		limit := p.memory.maxEntries
+		merged, ok, err := m.compact(ctx, p, to, kept)
+		if err != nil {
+			return err
 		}
-		kept = kept[len(kept)-memoryMaxEntries:]
+		if ok {
+			kept, limit = merged, p.memory.compactTo
+		}
+		if len(kept) > limit {
+			slices.SortStableFunc(kept, func(a, b memoryEntry) int { return cmp.Compare(daysLeft(a, started), daysLeft(b, started)) })
+			for _, e := range kept[:len(kept)-limit] {
+				drop(e, "over the limit")
+			}
+			kept = kept[len(kept)-limit:]
+		}
 	}
 	kept = append(owners, kept...)
 	if len(changes) == 0 {
@@ -225,6 +233,51 @@ func (m *Module) forget(ctx context.Context, p *profile, to otogi.Destination) e
 	}
 	m.recordMemory(ctx, to, "ok", started, map[string]any{"profile": p.Name, "action": "forget", "deleted": gone, "before": bookSize(book), "after": bookSize(kept)})
 	return nil
+}
+
+// compact asks p's memory model to merge entries of book, its own entries
+// of the chat to, past its max entries, and stores the merges. It returns
+// the book as it becomes, and whether the model answered: a failed request
+// or an unusable answer leaves book as it was. As in a batch, a recall that
+// reviews an entry merged meanwhile loses that review.
+func (m *Module) compact(ctx context.Context, p *profile, to otogi.Destination, book []memoryEntry) ([]memoryEntry, bool, error) {
+	started := m.now()
+	payload := map[string]any{"profile": p.Name, "action": "compact", "model": p.memory.model, "before": bookSize(book)}
+	rules := strings.NewReplacer("{entries}", strconv.Itoa(len(book)), "{to}", strconv.Itoa(p.memory.compactTo)).Replace(compactRules)
+	resp, err := p.memory.provider.Generate(ctx, m.memoryRequest(p, p.memory.memoryModel, rules, memoryNowHeader+"\n"+bookText(book)), nil)
+	if err != nil {
+		payload["failure"], payload["error"] = "request", err.Error()
+		m.recordMemory(ctx, to, "error", started, payload)
+		return book, false, nil
+	}
+	payload["usage"] = resp.Usage
+	ops, none, bad := parseMemory(resp.Markdown)
+	var merges []memoryOp
+	for _, op := range ops {
+		if op.kind != '=' {
+			bad = append(bad, map[string]string{"line": op.raw, "why": "not a merge"})
+			continue
+		}
+		merges = append(merges, op)
+	}
+	if len(bad) > 0 {
+		payload["unrecognized"] = bad
+	}
+	if resp.Finish == llm.FinishBlocked || len(merges) == 0 && !none {
+		unusable(payload, resp)
+		m.recordMemory(ctx, to, "error", started, payload)
+		return book, false, nil
+	}
+	changes, report, after := compactMemory(book, merges, m.now())
+	if len(changes) > 0 {
+		if err := m.store.keepMemory(ctx, p.Name, to, changes, nil); err != nil {
+			return book, false, err
+		}
+	}
+	maps.Copy(payload, report.payload())
+	payload["after"] = bookSize(after)
+	m.recordMemory(ctx, to, "ok", started, payload)
+	return after, true, nil
 }
 
 // memoryChats are the chats of the transcript on p's allowlist.
@@ -676,6 +729,7 @@ type memoryReport struct {
 	missing                         []string         // operations naming entries or people not there
 	refused                         []string         // operations changing the operator's entries
 	loose                           []map[string]any // + lines taken though not written as asked
+	mixed                           []string         // a compaction's merges of entries of different classes or people, not made
 }
 
 func (r memoryReport) payload() map[string]any {
@@ -690,6 +744,9 @@ func (r memoryReport) payload() map[string]any {
 	}
 	if len(r.refused) > 0 {
 		out["refused"] = r.refused
+	}
+	if len(r.mixed) > 0 {
+		out["mixed"] = r.mixed
 	}
 	return out
 }
@@ -754,29 +811,99 @@ func applyMemory(book []memoryEntry, ops []memoryOp, t *tagger, now time.Time) (
 			r.deleted = append(r.deleted, map[string]any{"id": e.ID, "text": e.Text})
 			delete(byID, e.ID)
 		case '=':
-			// Merged: brought up again. It keeps the class and the clarity of
-			// the entry that would be forgotten last.
-			into := byID[op.ids[0]]
-			from := []map[string]any{{"id": into.ID, "text": into.Text}}
-			people := maps.Clone(into.People)
-			for _, id := range op.ids[1:] {
-				e := byID[id]
-				from = append(from, map[string]any{"id": e.ID, "text": e.Text})
-				maps.Copy(people, e.People)
-				if e.Created.Before(into.Created) {
-					into.Created = e.Created
-				}
-				if daysLeft(e, now) > daysLeft(into, now) {
-					into.Class, into.HalfLife, into.Reviewed = e.Class, e.HalfLife, e.Reviewed
-				}
-				delete(byID, id)
-			}
-			into.Text, into.People, into.Updated = op.text, people, now
+			// Merged: brought up again.
+			into, from := merge(byID, op, now)
 			review(&into, now, memoryMentionBoost)
 			byID[into.ID] = into
 			r.merged = append(r.merged, map[string]any{"into": into.ID, "from": from, "text": op.text})
 		}
 	}
+	changes, after := bookChanges(book, byID, added)
+	return changes, r, after
+}
+
+// compactMemory applies a compaction's merges to book, as a batch's, but
+// unreviewed: nobody brought the entries up. Merges of entries of
+// different classes, or about different people, are not made.
+func compactMemory(book []memoryEntry, ops []memoryOp, now time.Time) ([]memoryChange, memoryReport, []memoryEntry) {
+	var r memoryReport
+	byID := map[int64]memoryEntry{}
+	for _, e := range book {
+		byID[e.ID] = e
+	}
+	for _, op := range ops {
+		if slices.ContainsFunc(op.ids, func(id int64) bool { _, ok := byID[id]; return !ok }) {
+			r.missing = append(r.missing, op.raw)
+			continue
+		}
+		if slices.ContainsFunc(op.ids, func(id int64) bool { return byID[id].Class != byID[op.ids[0]].Class }) || !samePeople(byID, op.ids) {
+			r.mixed = append(r.mixed, op.raw)
+			continue
+		}
+		into, from := merge(byID, op, now)
+		byID[into.ID] = into
+		r.merged = append(r.merged, map[string]any{"into": into.ID, "from": from, "text": op.text})
+	}
+	changes, after := bookChanges(book, byID, nil)
+	return changes, r, after
+}
+
+// samePeople reports whether the entries ids names in byID that are about
+// anyone all share someone with the first of them. An entry about no one
+// goes with any: a batch sometimes leaves the people an entry names
+// untagged, one in six of Eku's entries.
+func samePeople(byID map[int64]memoryEntry, ids []int64) bool {
+	var first map[string]string
+	for _, id := range ids {
+		people := byID[id].People
+		if len(people) == 0 {
+			continue
+		}
+		if first == nil {
+			first = people
+			continue
+		}
+		shared := false
+		for k := range people {
+			if _, ok := first[k]; ok {
+				shared = true
+				break
+			}
+		}
+		if !shared {
+			return false
+		}
+	}
+	return true
+}
+
+// merge is the entries op names in byID merged into the first, written as
+// op's text, with what was merged, for the record; the others leave byID.
+// It is about everyone they were about, noted when the first of them was,
+// and keeps the class and clarity of the one that would be forgotten last.
+func merge(byID map[int64]memoryEntry, op memoryOp, now time.Time) (memoryEntry, []map[string]any) {
+	into := byID[op.ids[0]]
+	from := []map[string]any{{"id": into.ID, "text": into.Text}}
+	people := maps.Clone(into.People)
+	for _, id := range op.ids[1:] {
+		e := byID[id]
+		from = append(from, map[string]any{"id": e.ID, "text": e.Text})
+		maps.Copy(people, e.People)
+		if e.Created.Before(into.Created) {
+			into.Created = e.Created
+		}
+		if daysLeft(e, now) > daysLeft(into, now) {
+			into.Class, into.HalfLife, into.Reviewed = e.Class, e.HalfLife, e.Reviewed
+		}
+		delete(byID, id)
+	}
+	into.Text, into.People, into.Updated = op.text, people, now
+	return into, from
+}
+
+// bookChanges are the changes that make book byID, with added after it, and
+// the book as it becomes.
+func bookChanges(book []memoryEntry, byID map[int64]memoryEntry, added []memoryEntry) ([]memoryChange, []memoryEntry) {
 	var changes []memoryChange
 	var after []memoryEntry
 	for _, e := range book {
@@ -795,7 +922,7 @@ func applyMemory(book []memoryEntry, ops []memoryOp, t *tagger, now time.Time) (
 		changes = append(changes, memoryChange{entry: e})
 		after = append(after, e)
 	}
-	return changes, r, after
+	return changes, after
 }
 
 // consolidateRules is the system prompt of a request taking messages into
@@ -815,3 +942,12 @@ Answer only with lines, one change each:
 = 12 15 | entries 12 and 15 merged into one, kept as 12
 - 12
 With nothing to note or change, answer only: none`
+
+// compactRules is the system prompt of a request merging the entries of a
+// memory past its limit; {agent} is the agent, {entries} how many it has,
+// and {to} how many it keeps.
+const compactRules = `You keep what {agent}, a chatbot, remembers of one chat. The memory has {entries} entries, more than it can keep: past {to}, those that would fade soonest are forgotten.
+Merge entries of one class about the same people that tell of one matter, such as the same plan, circumstance, or running joke. Write the merged entry as one sentence of at most 80 characters, in the entries' language, keeping what matters of each, with their names and dates.
+Answer only with lines, one merge each: the numbers of the entries, the one kept first, then the merged entry, as in:
+= 12 15 | Alice moved to Osaka on 2026-03-02 and works at a bakery there
+With nothing to merge, answer only: none`
