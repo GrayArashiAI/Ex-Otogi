@@ -24,41 +24,19 @@ const (
 	judgeLineRunes = 150
 )
 
-// Holding an agent back once it has spoken up unasked more than the others,
-// for follow-ups (EXO-2, section 5; EXO-19). shareFrom is what Eku's owner
-// set; shareStep is where she eased it after Eku was held back too hard
-// (2026-11-21), with no replay behind it: chat.held records what it holds
-// back, to tune it by. In a replay of Eku's groups, counting
-// the replies the agent was called for held its follow-ups back exactly when
-// the chat was talking to it, so only follow-ups count.
-const (
-	// conversationGap ends a conversation: messages farther apart belong
-	// to different ones, and an agent's line before the gap is no exchange
-	// to keep up.
-	conversationGap = 30 * time.Minute
-	// shareLines bounds how far back a conversation is read.
-	shareLines = 300
-	// shareFrom is the share past which the follow threshold rises: the
-	// agent's follow-up turns over the middle member's messages, among
-	// members with two or more.
-	shareFrom = 1.3
-	// shareStep is how much the threshold rises per time more.
-	shareStep = 0.1
-	// shareCap is as high as the share raises it: a judgment this sure
-	// passes however much the agent has said. It leaves room above the
-	// chime threshold of 0.75; of Eku's live judgments, 0.3% of chimes and
-	// 1% of follow-ups scored 0.9 or more.
-	shareCap = 0.9
-)
+// conversationGap ends a conversation: messages farther apart belong to
+// different ones, and an agent's line before the gap is no exchange to keep
+// up.
+const conversationGap = 30 * time.Minute
 
 // judgment is what woke an agent: its score and the threshold it passed,
 // the agent's multiplied by the sender's factor when that is not 1, and, for
-// a follow-up, raised by the agent's share.
+// a follow-up or chime, raised by the agent's share.
 type judgment struct {
 	Score     float64  `json:"score"`
 	Threshold float64  `json:"threshold"`
 	Factor    float64  `json:"factor,omitempty"`
-	Share     *float64 `json:"share,omitempty"`
+	Share     *shareOf `json:"share,omitempty"`
 }
 
 // The state a judgment is about. Messages and people are numbered (m1, u1)
@@ -281,8 +259,8 @@ func (m *Module) judge(ctx context.Context, es []otogi.Event, until time.Time) (
 // it and how, or nil. An agent the message addresses wakes as addressed,
 // whether or not the message also carries on its exchange or is one it would
 // like to add to. A follow-up or chime past the agent's threshold that its
-// share holds back is recorded as chat.held: the share's numbers have no
-// replay behind them, and are tuned by what they hold back.
+// share holds back is recorded as chat.held, so that judge.pace can be
+// tuned by what it holds back.
 func (m *Module) woke(ctx context.Context, e otogi.Event, a judgedAgent, factor float64, answers decision.Answers, agent, msg string) (*judgment, string, error) {
 	p := a.p
 	if s, ok := answers[wakeID(agent, msg)]; ok && a.wake && s >= p.wake*factor {
@@ -308,7 +286,7 @@ func (m *Module) woke(ctx context.Context, e otogi.Event, a judgedAgent, factor 
 	if err != nil {
 		return nil, "", err
 	}
-	threshold := shareThreshold(base, share)
+	threshold := share.threshold(base, p.pace.step)
 	if s >= threshold {
 		return withFactor(judgment{Score: s, Threshold: threshold, Share: &share}, factor), trigger, nil
 	}
@@ -326,62 +304,6 @@ func withFactor(j judgment, factor float64) *judgment {
 		j.Factor = factor
 	}
 	return &j
-}
-
-// shareThreshold is base raised by how much the agent has spoken up
-// unasked: from shareFrom times the middle member, shareStep per time more,
-// up to shareCap. A base above the cap stays as it is.
-func shareThreshold(base, share float64) float64 {
-	if base >= shareCap {
-		return base
-	}
-	return min(shareCap, base+shareStep*max(0, share-shareFrom))
-}
-
-// share is how much p has spoken up unasked in e's conversation: its
-// follow-up and chime turns over the messages of the middle member, among
-// the members with two or more (one when there are none). Replies it was called for do
-// not count: a chat talking to the agent is no reason to hold it back. The
-// conversation is the run of messages up to e with no gap longer than
-// conversationGap.
-func (m *Module) share(ctx context.Context, e otogi.Event, p *profile) (float64, error) {
-	to := e.Destination()
-	at := cmp.Or(e.OccurredAt, m.now())
-	lines, err := m.store.recent(ctx, to, at.Add(time.Millisecond), shareLines)
-	if err != nil {
-		return 0, err
-	}
-	members := map[string]int{}
-	turns := map[int64]bool{}
-	for i := len(lines) - 1; i >= 0; i-- {
-		l := lines[i]
-		if i < len(lines)-1 && lines[i+1].At.Sub(l.At) > conversationGap {
-			break
-		}
-		if !l.Outgoing {
-			members[l.ActorID]++
-			continue
-		}
-		id, name, cause, found, err := m.store.agentTurn(ctx, otogi.EventRef{Platform: to.Platform, Account: to.Account, Conversation: to.Conversation, SourceEvent: otogi.SourceEventID(l.SourceID)})
-		if err != nil {
-			return 0, err
-		}
-		if found && name == p.Name && unasked(cause) {
-			turns[id] = true // a reply sent as two messages is one turn
-		}
-	}
-	var counts []int
-	for _, n := range members {
-		if n >= 2 {
-			counts = append(counts, n)
-		}
-	}
-	middle := 1.0
-	if n := len(counts); n > 0 {
-		slices.Sort(counts)
-		middle = float64(counts[(n-1)/2]+counts[n/2]) / 2 // the median
-	}
-	return float64(len(turns)) / middle, nil
 }
 
 // inExchange is the agents with a line in the last judgeHistory messages up
