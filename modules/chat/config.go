@@ -185,7 +185,7 @@ type StaleConfig struct {
 // ChimeConfig configures speaking up unasked.
 type ChimeConfig struct {
 	Threshold float64 `json:"threshold,omitempty" minimum:"0" maximum:"1" default:"0.75" doc:"How sure the judgment must be that a message gives the agent something to add: anything past a reaction, private talk, an argument and the like, whether small talk, a topic it could add to, or something calling for it. It rises with how often the agent has spoken up unasked, as judge.follow's does."`
-	Still     float64 `json:"still,omitempty" minimum:"0" maximum:"1" default:"0.4" doc:"While the agent waits for the chat to pause before speaking up, each other message has the judgment say how sure it is that something is still there for it to add: that the topic has not moved on and nobody has said it. Below this, it gives up. Lower keeps it waiting through more of the chat."`
+	Still     float64 `json:"still,omitempty" minimum:"0" maximum:"1" default:"0.4" doc:"While the agent waits for the chat to pause before speaking up, each other message has the judgment say how sure it is that something is still there for it to add: that the topic has not moved on and nobody has said it. When the agent is due to speak, the last such answer must reach this, or it gives up. Lower keeps it speaking up through more of the chat."`
 }
 
 // BriefConfig configures the judgment asked before each reply.

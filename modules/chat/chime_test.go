@@ -143,7 +143,7 @@ func TestChimeStill(t *testing.T) {
 	for _, c := range []struct {
 		setting, still float64
 		spoke          bool
-	}{{0, 0.3, false}, {0, 0.8, true}, {0, 0.45, true}, {0.5, 0.45, false}, {0.5, 0.6, true}} {
+	}{{0, 0.3, false}, {0, 0.8, true}, {0, 0.4, true}, {0.5, 0.45, false}, {0.5, 0.6, true}} {
 		d := &decider{answer: chiming(0.9, c.still)}
 		pc := chimeProfile("luna", 0)
 		pc.Judge.Chime.Still = c.setting
@@ -229,37 +229,119 @@ func TestChimeCalledDuringTheWait(t *testing.T) {
 	}
 }
 
-// The pause is 2 to 6 rhythms for scores from 1 to 0, the surer the chime
-// the shorter: 2 to 3.8 past the default threshold of 0.55.
+// The pause is 3.8 rhythms just past the threshold and 2 at a score of 1,
+// by how far past the threshold the score is: at 0.55, Eku's
+// 2·(1+2·(1-score)). At a threshold of 1, a score of 1 waits 2.
 func TestChimeHold(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		score float64
-		r     time.Duration
-		want  time.Duration
+		score, threshold float64
+		r                time.Duration
+		want             time.Duration
 	}{
-		{1, 3 * time.Second, 6 * time.Second},
-		{0.55, 10 * time.Second, 38 * time.Second},
-		{0, time.Second, 6 * time.Second},
-		{1.2, time.Second, 2 * time.Second},
+		{1, 0.75, 3 * time.Second, 6 * time.Second},
+		{0.75, 0.75, 10 * time.Second, 38 * time.Second},
+		{0.875, 0.75, time.Second, 2900 * time.Millisecond},
+		{0.55, 0.55, time.Second, 3800 * time.Millisecond},
+		{0.775, 0.55, time.Second, 2900 * time.Millisecond},
+		{0.9, 0.55, time.Second, 2400 * time.Millisecond},
+		{0.5, 0.75, time.Second, 3800 * time.Millisecond},
+		{1.2, 0.75, time.Second, 2 * time.Second},
+		{1, 1, time.Second, 2 * time.Second},
 	} {
-		if got := chimeHold(c.score, c.r); math.Abs(float64(got-c.want)) > float64(time.Microsecond) {
-			t.Errorf("chimeHold(%v, %v) = %v, want %v", c.score, c.r, got, c.want)
+		if got := chimeHold(c.score, c.threshold, c.r); math.Abs(float64(got-c.want)) > float64(time.Microsecond) {
+			t.Errorf("chimeHold(%v, %v, %v) = %v, want %v", c.score, c.threshold, c.r, got, c.want)
 		}
 	}
 }
 
-// A message the agent still means to speak up after moves the pause to
-// after it, by its sender's rhythm, up to the longest wait; a failed
-// judgment changes nothing; the agent gives up once the message it meant to
-// add to has left the recent chat.
+// The pause goes by the threshold the chime passed, raised by the share,
+// not by the agent's own: from the chime's message, and again from each
+// message scored while the agent waits.
+func TestChimeHoldByThePassedThreshold(t *testing.T) {
+	t.Parallel()
+	h := newChiming(t, &decider{}, chimeProfile("luna", 0))
+	p := h.m.profiles[0]
+	now := time.Now()
+	b := h.m.enter(p, entry{e: h.message("Alice", "anyone tried the new Unity?"), at: now, trigger: "chime", j: &judgment{Score: 0.9, Threshold: 0.85}}, 1, true, 100*time.Millisecond, false)
+	if b == nil {
+		t.Fatal("the chime opened no batch")
+	}
+	deadline := func() time.Time {
+		h.m.mu.Lock()
+		defer h.m.mu.Unlock()
+		return b.deadline
+	}
+	if want := now.Add(chimeHold(0.9, 0.85, 100*time.Millisecond)); !deadline().Equal(want) {
+		t.Fatalf("deadline %v after the message, want %v", deadline().Sub(now), want.Sub(now))
+	}
+	later := now.Add(50 * time.Millisecond)
+	h.m.heard(p, group, later, stillAnswer{score: 0.8, known: true}, 100*time.Millisecond)
+	if want := later.Add(chimeHold(0.9, 0.85, 100*time.Millisecond)); !deadline().Equal(want) {
+		t.Fatalf("after another message, deadline %v after the chime's, want %v", deadline().Sub(now), want.Sub(now))
+	}
+}
+
+// The last message's score decides when the agent is due: a low one along
+// the way does not end the wait, and a low last one does. A failed judgment
+// after a low score leaves it: the agent gives up all the same.
+func TestChimeLastStillDecides(t *testing.T) {
+	t.Parallel()
+	const failed = -1
+	for _, c := range []struct {
+		first, last float64
+		spoke       bool
+	}{{0.1, 0.8, true}, {0.8, 0.1, false}, {0.1, failed, false}} {
+		asked := 0
+		d := &decider{answer: func(id string, req decision.Request) (float64, bool) {
+			if strings.HasPrefix(id, "still.") {
+				asked++
+				if asked == 1 {
+					return c.first, true
+				}
+				return c.last, c.last != failed
+			}
+			return chiming(0.9, 0)(id, req)
+		}}
+		h := newChiming(t, d, chimeProfile("luna", 0))
+		first := h.message("Alice", "anyone tried the new Unity?")
+		errc := make(chan error, 1)
+		go func() { errc <- h.handle(first) }()
+		eventually(t, "the wait to start", func() bool { return waitingToChime(h) })
+		h.mustHandle(h.message("Bob", "anyway, dinner?"))
+		if !waitingToChime(h) {
+			t.Fatalf("%v then %v: the wait ended at the first score", c.first, c.last)
+		}
+		h.mustHandle(h.message("Carol", "pasta again"))
+		if err := <-errc; err != nil {
+			t.Fatal(err)
+		}
+		if n := h.llm["luna"].count(); (n == 1) != c.spoke {
+			t.Fatalf("%v then %v: %d replies", c.first, c.last, n)
+		}
+		want := c.last
+		if c.last == failed {
+			want = c.first
+		}
+		if p := lastReply(h); !c.spoke && (p["skipped"] != "still" || batchOf(t, p)["still"] != want) {
+			t.Fatalf("%v then %v: record %+v", c.first, c.last, p)
+		}
+	}
+}
+
+// A message scored while the agent waits to speak up moves the pause to
+// after it, by its sender's rhythm and the threshold the chime passed (here
+// raised above the agent's 0.75), up to the longest wait, whatever its
+// score, and its score replaces the last; a failed judgment changes nothing;
+// the agent gives up once the message it meant to add to has left the
+// recent chat.
 func TestHeardMovesThePause(t *testing.T) {
 	t.Parallel()
 	h := newChiming(t, &decider{}, chimeProfile("luna", 0))
 	p := h.m.profiles[0]
 	t0 := time.Now()
 	b := &batch{key: p.Name + "\x00" + group, p: p, entries: []entry{{e: h.message("Alice", "x"), at: t0}}, first: t0, deadline: t0.Add(time.Second),
-		changed: make(chan struct{}, 1), chime: true, score: 0.9, latest: t0.Add(time.Minute)}
+		changed: make(chan struct{}, 1), chime: true, score: 0.9, bar: 0.85, latest: t0.Add(time.Minute)}
 	h.m.mu.Lock()
 	h.m.waits[b.key] = &waiting{open: b}
 	h.m.mu.Unlock()
@@ -268,14 +350,38 @@ func TestHeardMovesThePause(t *testing.T) {
 		defer h.m.mu.Unlock()
 		return b.deadline
 	}
+	still := func() (float64, bool) {
+		h.m.mu.Lock()
+		defer h.m.mu.Unlock()
+		if b.gaveUp {
+			t.Fatal("gave up before it was due")
+		}
+		if b.still == nil {
+			return 0, false
+		}
+		return *b.still, true
+	}
 	h.m.heard(p, group, t0.Add(5*time.Second), stillAnswer{score: 0.8, known: true}, 2*time.Second)
-	if want := t0.Add(5*time.Second + chimeHold(0.9, 2*time.Second)); !deadline().Equal(want) {
+	if want := t0.Add(5*time.Second + chimeHold(0.9, 0.85, 2*time.Second)); !deadline().Equal(want) {
 		t.Fatalf("deadline %v after t0, want %v", deadline().Sub(t0), want.Sub(t0))
+	}
+	if s, ok := still(); !ok || s != 0.8 {
+		t.Fatalf("still %v, %v, want 0.8", s, ok)
+	}
+	h.m.heard(p, group, t0.Add(7*time.Second), stillAnswer{score: 0.1, known: true}, 2*time.Second)
+	if want := t0.Add(7*time.Second + chimeHold(0.9, 0.85, 2*time.Second)); !deadline().Equal(want) {
+		t.Fatalf("after a low score, deadline %v after t0, want %v", deadline().Sub(t0), want.Sub(t0))
+	}
+	if s, ok := still(); !ok || s != 0.1 {
+		t.Fatalf("still %v, %v, want 0.1", s, ok)
 	}
 	before := deadline()
 	h.m.heard(p, group, t0.Add(9*time.Second), stillAnswer{}, time.Second)
 	if !deadline().Equal(before) {
 		t.Fatal("a failed judgment moved the pause")
+	}
+	if s, ok := still(); !ok || s != 0.1 {
+		t.Fatalf("after a failed judgment, still %v, %v, want 0.1", s, ok)
 	}
 	h.m.heard(p, group, t0.Add(59*time.Second), stillAnswer{score: 0.8, known: true}, 10*time.Second)
 	if !deadline().Equal(b.latest) {
@@ -283,12 +389,13 @@ func TestHeardMovesThePause(t *testing.T) {
 	}
 	h.m.heard(p, group, t0.Add(60*time.Second), stillAnswer{gone: true}, time.Second)
 	h.m.mu.Lock()
-	gaveUp, still := b.gaveUp, b.still
+	gaveUp, last := b.gaveUp, b.still
 	h.m.mu.Unlock()
-	if !gaveUp || still != nil {
-		t.Fatalf("gave up %v, still %v: want given up with no score, the message gone from the recent chat", gaveUp, still)
+	if !gaveUp || last != nil {
+		t.Fatalf("gave up %v, still %v: want given up with no score, the message gone from the recent chat", gaveUp, last)
 	}
-	// Its record has no still: no judgment gave a score.
+	// Its record has no still: it gave up for the message gone, not for a
+	// score.
 	if err := h.m.giveUp(t.Context(), b); err != nil {
 		t.Fatal(err)
 	}
