@@ -46,6 +46,19 @@ func chiming(chime, still float64) func(string, decision.Request) (float64, bool
 	}
 }
 
+// levels is how many levels the question of req whose ID starts with prefix
+// is scored on, 0 for a yes/no question.
+func levels(t *testing.T, req decision.Request, prefix string) int {
+	t.Helper()
+	for id, q := range req.Questions {
+		if strings.HasPrefix(id, prefix) {
+			return len(q.Levels)
+		}
+	}
+	t.Fatalf("no question %s* in %+v", prefix, req.Questions)
+	return 0
+}
+
 // asks reports whether req has a question whose ID starts with prefix.
 func asks(req decision.Request, prefix string) bool {
 	for id := range req.Questions {
@@ -78,8 +91,8 @@ func TestChimeNeedsWait(t *testing.T) {
 	}
 }
 
-// An agent is asked whether it would like to chime in only while it is out
-// of the conversation.
+// An agent is asked how much a message gives it to chime in on, a score of
+// four levels, only while it is out of the conversation.
 func TestChimeAskedOnlyOutOfTheConversation(t *testing.T) {
 	t.Parallel()
 	d := &decider{answer: chiming(0.1, 0)}
@@ -87,6 +100,9 @@ func TestChimeAskedOnlyOutOfTheConversation(t *testing.T) {
 	h.mustHandle(h.message("Alice", "anyone tried the new Unity?"))
 	if len(d.requests) != 1 || !asks(d.requests[0], "chime.a1.") {
 		t.Fatalf("requests %+v", d.requests)
+	}
+	if n := levels(t, d.requests[0], "chime.a1."); n != 4 {
+		t.Fatalf("the chime question has %d levels, want 4", n)
 	}
 	h.replayAgent(t, "luna", "decision", "I did", 1)
 	h.mustHandle(h.message("Bob", "how was it"))
@@ -111,7 +127,7 @@ func TestChimeWaitsForAPause(t *testing.T) {
 	}
 	rec := lastReply(h)
 	j, _ := rec["judged"].(*judgment)
-	if rec["trigger"] != "chime" || j == nil || j.Score != 0.9 || j.Threshold != 0.55 || !slices.Equal(batchOf(t, rec)["messages"].([]string), []string{"m1"}) {
+	if rec["trigger"] != "chime" || j == nil || j.Score != 0.9 || j.Threshold != 0.75 || !slices.Equal(batchOf(t, rec)["messages"].([]string), []string{"m1"}) {
 		t.Fatalf("record %+v, judged %+v", rec, j)
 	}
 	if cause := turnCause(t, h, "agent-1"); cause != "chime" {
@@ -119,15 +135,15 @@ func TestChimeWaitsForAPause(t *testing.T) {
 	}
 }
 
-// A message that comes during the wait asks whether the agent still means
-// to speak up: below judge.chime.still (0.5 unset), it gives up; at or
-// above, it speaks up.
+// A message that comes during the wait scores, on three levels, how much is
+// still there for the agent to add: below judge.chime.still (0.4 unset), it
+// gives up; at or above, it speaks up.
 func TestChimeStill(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		setting, still float64
 		spoke          bool
-	}{{0, 0.3, false}, {0, 0.8, true}, {0, 0.45, false}, {0.4, 0.45, true}, {0.4, 0.3, false}} {
+	}{{0, 0.3, false}, {0, 0.8, true}, {0, 0.45, true}, {0.5, 0.45, false}, {0.5, 0.6, true}} {
 		d := &decider{answer: chiming(0.9, c.still)}
 		pc := chimeProfile("luna", 0)
 		pc.Judge.Chime.Still = c.setting
@@ -140,8 +156,12 @@ func TestChimeStill(t *testing.T) {
 		if err := <-errc; err != nil {
 			t.Fatal(err)
 		}
-		if req := d.requests[len(d.requests)-1]; !asks(req, "still.a1") || asks(req, "chime.") {
+		req := d.requests[len(d.requests)-1]
+		if !asks(req, "still.a1") || asks(req, "chime.") {
 			t.Fatalf("still %v of %v: the second message asked %+v", c.still, c.setting, req.Questions)
+		}
+		if n := levels(t, req, "still.a1"); n != 3 {
+			t.Fatalf("the still question has %d levels, want 3", n)
 		}
 		if n := h.llm["luna"].count(); (n == 1) != c.spoke {
 			t.Fatalf("still %v of %v: %d replies", c.still, c.setting, n)
@@ -305,7 +325,7 @@ func TestChimeCalledAsItGivesUp(t *testing.T) {
 // recorded.
 func TestChimeHeldByTheShare(t *testing.T) {
 	t.Parallel()
-	d := &decider{answer: chiming(0.6, 0)}
+	d := &decider{answer: chiming(0.8, 0)}
 	h := newChiming(t, d, chimeProfile("luna", 0))
 	for i := 1; i <= 4; i++ {
 		h.replayAgent(t, "luna", "chime", fmt.Sprint(i), i)
@@ -321,15 +341,15 @@ func TestChimeHeldByTheShare(t *testing.T) {
 		t.Fatalf("%d replies before the candidate", n)
 	}
 	// luna 4 chimes, the middle member 2: share 2, threshold
-	// 0.55 + 0.1 × 0.7 = 0.62, past the 0.6 of this one.
+	// 0.75 + 0.1 × 0.7 = 0.82, past the 0.8 of this one.
 	held := h.message("Alice", "Alice 3")
 	h.mustHandle(held)
 	if n := h.llm["luna"].count(); n != 0 || waitingToChime(h) {
 		t.Fatalf("%d replies, waiting %v", n, waitingToChime(h))
 	}
 	r := h.host.records[len(h.host.records)-1]
-	if p, _ := r.Payload.(map[string]any); r.Kind != "chat.held" || r.Event != held.ID || p["trigger"] != "chime" || p["score"] != 0.6 || p["base"] != 0.55 ||
-		math.Abs(p["threshold"].(float64)-0.62) > 1e-9 || p["share"] != 2.0 {
+	if p, _ := r.Payload.(map[string]any); r.Kind != "chat.held" || r.Event != held.ID || p["trigger"] != "chime" || p["score"] != 0.8 || p["base"] != 0.75 ||
+		math.Abs(p["threshold"].(float64)-0.82) > 1e-9 || p["share"] != 2.0 {
 		t.Fatalf("held record %s %+v", r.Kind, r.Payload)
 	}
 }

@@ -220,8 +220,8 @@ func TestFollowThreshold(t *testing.T) {
 		{0.5, 0, 0.5},
 		{0.5, 1.3, 0.5},
 		{0.5, 2.3, 0.6},
-		{0.5, 9, 0.8},
-		{0.85, 9, 0.85}, // a base above the cap stays
+		{0.5, 9, 0.9},
+		{0.95, 9, 0.95}, // a base above the cap stays
 	} {
 		if got := shareThreshold(c.base, c.share); math.Abs(got-c.want) > 1e-9 {
 			t.Errorf("shareThreshold(%v, %v) = %v, want %v", c.base, c.share, got, c.want)
