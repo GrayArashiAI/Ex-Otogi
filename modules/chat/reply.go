@@ -93,10 +93,10 @@ func (m *Module) respond(ctx context.Context, inv otogi.Invocation, a ask, until
 	// chat, goes in this request only: the thread keeps the message alone.
 	sent := llm.Turn{Role: llm.RoleUser, Content: user.Content}
 	var recent string
-	var left []line // the recent lines left out as the thread's or the batch's
+	var left, shown []line // the recent lines left out as the thread's or the batch's, and those shown
 	if p.context > 0 {
 		var inRecent []sender
-		if recent, inRecent, left, err = m.contextText(ctx, a, path, inBatch, started); err != nil {
+		if recent, inRecent, left, shown, err = m.contextText(ctx, a, path, inBatch, started); err != nil {
 			return "", err
 		}
 		named = append(inRecent, named...)
@@ -147,6 +147,20 @@ func (m *Module) respond(ctx context.Context, inv otogi.Invocation, a ask, until
 			sent.Content = llm.Join(sent.Content, otogi.TextMessage(recall.note()))
 		}
 	}
+	var read *reader
+	if p.history > 0 {
+		// The recent messages may all have come after the first message to
+		// answer, which read_chat then reads before.
+		read = &reader{m: m, p: p, to: e.Destination(), before: transcriptLine(a.msgs[0])}
+		if len(shown) > 0 && sooner(shown[0], read.before) {
+			read.before = shown[0]
+		}
+		// Shown fewer than context, the agent sees all the chat keeps
+		// before them but its thread's.
+		if len(shown) == p.context {
+			sent.Content = llm.Join(sent.Content, otogi.TextMessage(read.note()))
+		}
+	}
 	if a.brief != nil {
 		note, err := m.broughtNote(ctx, e.Destination(), a.brief.recall)
 		if err != nil {
@@ -187,6 +201,9 @@ func (m *Module) respond(ctx context.Context, inv otogi.Invocation, a ask, until
 	}
 	if recall != nil {
 		tools[recallTool] = recall.tool()
+	}
+	if read != nil {
+		tools[historyTool] = read.tool()
 	}
 	if p.memory != nil && p.memory.remember {
 		tools[rememberTool] = (&noter{m: m, p: p, to: e.Destination(), msgs: a.msgs}).tool()
@@ -636,8 +653,9 @@ func (m *Module) mediaPart(ctx context.Context, inv otogi.Invocation, from otogi
 // share its minute: the agent's reply to an earlier message, or what the
 // chat said while the agent waited. They lead the turn like the rest, which
 // still ends with the messages to answer. It returns too the lines it left
-// out, of which the thread's: who sent them may still be mentioned.
-func (m *Module) contextText(ctx context.Context, a ask, path []storedTurn, inBatch map[string]bool, until time.Time) (string, []sender, []line, error) {
+// out, of which the thread's: who sent them may still be mentioned; and the
+// lines it shows.
+func (m *Module) contextText(ctx context.Context, a ask, path []storedTurn, inBatch map[string]bool, until time.Time) (string, []sender, []line, []line, error) {
 	p, e := a.p, a.msgs[0]
 	inThread := maps.Clone(inBatch)
 	for _, t := range path {
@@ -656,7 +674,7 @@ func (m *Module) contextText(ctx context.Context, a ask, path []storedTurn, inBa
 	}
 	lines, err := m.store.recent(ctx, e.Destination(), until.Add(time.Millisecond), p.context+len(inThread))
 	if err != nil {
-		return "", nil, nil, err
+		return "", nil, nil, nil, err
 	}
 	var left []line
 	for _, l := range lines {
@@ -675,7 +693,7 @@ func (m *Module) contextText(ctx context.Context, a ask, path []storedTurn, inBa
 	for _, l := range lines {
 		who, _, shown, err := m.said(ctx, e.Destination(), l)
 		if err != nil {
-			return "", nil, nil, err
+			return "", nil, nil, nil, err
 		}
 		if !l.Outgoing {
 			named = append(named, sender{l.ActorID, l.ActorName, l.ActorRole})
@@ -690,7 +708,11 @@ func (m *Module) contextText(ctx context.Context, a ask, path []storedTurn, inBa
 	}
 	var parts []string
 	if len(before) > 0 {
-		parts = append(parts, "Recent messages in this chat, oldest first, for context:\n"+strings.Join(before, "\n"))
+		heading := "Recent messages in this chat, oldest first, for context:"
+		if p.history > 0 && len(lines) == p.context {
+			heading = "Recent messages in this chat, oldest first, for context (" + historyTool + " reads the earlier ones):"
+		}
+		parts = append(parts, heading+"\n"+strings.Join(before, "\n"))
 	}
 	if len(after) > 0 {
 		heading := "Sent after the message to answer:"
@@ -699,7 +721,7 @@ func (m *Module) contextText(ctx context.Context, a ask, path []storedTurn, inBa
 		}
 		parts = append(parts, heading+"\n"+strings.Join(after, "\n"))
 	}
-	return strings.Join(parts, "\n\n"), named, left, nil
+	return strings.Join(parts, "\n\n"), named, left, lines, nil
 }
 
 // toWhom is what a chat line shows after its sender's name for an agent
