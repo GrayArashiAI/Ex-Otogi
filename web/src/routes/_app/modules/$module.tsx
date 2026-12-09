@@ -8,6 +8,7 @@ import { AllowlistCard } from "@/components/allowlist-card";
 import { Card, CardHeader, CardInset, rows } from "@/components/card";
 import { LoadError } from "@/components/load-error";
 import { Notice } from "@/components/notice";
+import { ReferencesCard } from "@/components/references-card";
 import { NotFound } from "@/components/route-states";
 import { addingOf, SettingsCard, settingsSearch } from "@/components/settings/settings-card";
 import { outcomeTone, StatusDot } from "@/components/status-dot";
@@ -99,8 +100,9 @@ function ModulePage() {
         </div>
       </div>
       {id === "media" && (
-        <div className="mt-4">
+        <div className="mt-4 flex flex-col gap-4">
           <StickersCard />
+          <ReferencesCard />
         </div>
       )}
     </div>

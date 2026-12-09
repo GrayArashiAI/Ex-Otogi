@@ -362,6 +362,19 @@
         },
         "type": "object"
       },
+      "Describe-referenceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "What the picture shows: who or what, and how it is drawn.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "type": "object"
+      },
       "Describe-stickerRequest": {
         "additionalProperties": false,
         "properties": {
@@ -783,6 +796,21 @@
         "required": [
           "messages",
           "more"
+        ],
+        "type": "object"
+      },
+      "List-referencesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/Reference"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "references"
         ],
         "type": "object"
       },
@@ -1625,6 +1653,54 @@
         },
         "required": [
           "namespace"
+        ],
+        "type": "object"
+      },
+      "Reference": {
+        "additionalProperties": false,
+        "properties": {
+          "added_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "added_by": {
+            "description": "Who kept it: the control panel's user.",
+            "type": "string"
+          },
+          "bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "description": "What the picture shows, as the operator wrote it: who or what, and how it is drawn.",
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "media_type": {
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/gif",
+              "image/webp"
+            ],
+            "type": "string"
+          },
+          "sha256": {
+            "description": "The picture's SHA-256, in hex.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "description",
+          "media_type",
+          "bytes",
+          "sha256",
+          "added_by",
+          "added_at"
         ],
         "type": "object"
       },
@@ -3357,6 +3433,212 @@
         "summary": "Edit a memory",
         "tags": [
           "Memory"
+        ]
+      }
+    },
+    "/api/modules/media/references": {
+      "get": {
+        "description": "Every reference picture by number, with what it shows. Answers 503 while the media module is not running.",
+        "operationId": "list-references",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List-referencesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The reference pictures the media module keeps",
+        "tags": [
+          "Reference pictures"
+        ]
+      },
+      "post": {
+        "description": "The body is the picture: PNG, JPEG, GIF, or WebP, at most 20 MiB. Answers 201 with it, numbered, its description empty until set. A picture kept already is 409, the error's value its number; any other refusal is 422, the errors naming the reason. Recorded as media.reference by the caller.",
+        "operationId": "add-reference",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reference"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Keep a reference picture",
+        "tags": [
+          "Reference pictures"
+        ]
+      }
+    },
+    "/api/modules/media/references/{id}": {
+      "delete": {
+        "description": "Its number is not used again. Recorded as media.reference by the caller.",
+        "operationId": "remove-reference",
+        "parameters": [
+          {
+            "description": "The reference picture's number.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The reference picture's number.",
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Remove a reference picture",
+        "tags": [
+          "Reference pictures"
+        ]
+      },
+      "patch": {
+        "description": "The description replaces the one it had. Recorded as media.reference by the caller.",
+        "operationId": "describe-reference",
+        "parameters": [
+          {
+            "description": "The reference picture's number.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The reference picture's number.",
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Describe-referenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reference"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Set what a reference picture shows",
+        "tags": [
+          "Reference pictures"
+        ]
+      }
+    },
+    "/api/modules/media/references/{id}/picture": {
+      "get": {
+        "description": "The picture, with its type. A reference picture never changes, so it may be cached for good; its ETag is its SHA-256.",
+        "operationId": "get-reference-picture",
+        "parameters": [
+          {
+            "description": "The reference picture's number.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The reference picture's number.",
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "A reference picture itself",
+        "tags": [
+          "Reference pictures"
         ]
       }
     },

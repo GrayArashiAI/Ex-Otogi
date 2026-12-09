@@ -55,6 +55,10 @@ type ServerConfig struct {
 	// Stickers returns the running media module's sticker service, or
 	// false when it is not running; without it the sticker routes are absent.
 	Stickers func() (media.StickerAdmin, bool)
+	// References returns the running media module's reference picture service, or
+	// false when it is not running; without it the reference picture routes
+	// are absent.
+	References func() (media.ReferenceAdmin, bool)
 	// Memory returns the running chat module's memory service, or false
 	// when it is not running; without it the memory routes are absent.
 	Memory func() (chat.MemoryAdmin, bool)
@@ -312,6 +316,9 @@ func newAPI(cfg ServerConfig, signIn *signIn, every bool) (*http.ServeMux, huma.
 	}
 	if cfg.Stickers != nil || every {
 		registerStickers(api, cfg.Stickers)
+	}
+	if cfg.References != nil || every {
+		registerReferences(api, cfg.References)
 	}
 	if cfg.Memory != nil || every {
 		registerMemory(api, cfg.Events, cfg.Memory)

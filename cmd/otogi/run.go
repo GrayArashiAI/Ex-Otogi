@@ -202,6 +202,11 @@ func run(ctx context.Context, cfg Config, newLog func(format string) *slog.Logge
 				admin, isAdmin := s.(media.StickerAdmin)
 				return admin, ok && isAdmin
 			},
+			References: func() (media.ReferenceAdmin, bool) {
+				s, ok := k.Service(media.ReferenceAdminService)
+				admin, isAdmin := s.(media.ReferenceAdmin)
+				return admin, ok && isAdmin
+			},
 			Describer: func() (media.Describer, bool) {
 				s, ok := k.Service(media.Service)
 				d, isDescriber := s.(media.Describer)

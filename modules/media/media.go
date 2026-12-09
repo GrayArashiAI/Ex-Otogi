@@ -84,15 +84,15 @@ func (*Module) Descriptor() otogi.ModuleDescriptor {
 		Ordering:   otogi.OrderNone,
 		Timeout:    handleTimeout,
 		Filter:     otogi.Filter{Directions: []otogi.Direction{otogi.DirectionIncoming}},
-		Provides:   []string{contract.Service, contract.StickersService, contract.StickerAdminService},
+		Provides:   []string{contract.Service, contract.StickersService, contract.StickerAdminService, contract.ReferenceAdminService},
 		Commands:   []otogi.CommandSpec{{Name: stickerCommand, Usage: "add [description] | list | describe <n> [description] | remove <n>", Description: "manage the stickers agents may send (operators only)"}},
 		Allowlists: []otogi.AllowlistSpec{{Name: describeList, Title: "Describe media", Description: "Images, animations, and videos in these chats are sent to the configured models and described."}},
 	}
 }
 
 // Start opens the database, gives the stickers kept without a look theirs,
-// provides the media service, the stickers for agents, and their
-// management, and schedules pruning.
+// provides the media service, the stickers for agents, their management,
+// and the reference pictures' management, and schedules pruning.
 func (m *Module) Start(ctx context.Context, host otogi.Host) error {
 	db, err := host.Database(ctx)
 	if err != nil {
@@ -112,6 +112,9 @@ func (m *Module) Start(ctx context.Context, host otogi.Host) error {
 		return err
 	}
 	if err := host.Provide(contract.StickerAdminService, contract.StickerAdmin(stickerAdmin{m})); err != nil {
+		return err
+	}
+	if err := host.Provide(contract.ReferenceAdminService, contract.ReferenceAdmin(referenceAdmin{m})); err != nil {
 		return err
 	}
 	return host.Schedule("prune", "@every 1h", m.prune)

@@ -980,7 +980,7 @@ func TestPrune(t *testing.T) {
 func TestDescriptor(t *testing.T) {
 	h := newHarness(t, 1)
 	d := h.m.Descriptor()
-	if d.Ordering != otogi.OrderNone || !slices.Equal(d.Provides, []string{contract.Service, contract.StickersService, contract.StickerAdminService}) || d.Allowlists[0].Name != describeList {
+	if d.Ordering != otogi.OrderNone || !slices.Equal(d.Provides, []string{contract.Service, contract.StickersService, contract.StickerAdminService, contract.ReferenceAdminService}) || d.Allowlists[0].Name != describeList {
 		t.Fatalf("descriptor = %+v", d)
 	}
 	if len(d.Commands) != 1 || d.Commands[0].Name != "sticker" {
@@ -991,6 +991,9 @@ func TestDescriptor(t *testing.T) {
 	}
 	if _, ok := h.host.services[contract.StickersService].(contract.Stickers); !ok {
 		t.Fatal("the stickers service was not provided")
+	}
+	if _, ok := h.host.services[contract.ReferenceAdminService].(contract.ReferenceAdmin); !ok {
+		t.Fatal("the reference picture service was not provided")
 	}
 	if _, err := New(Config{Steps: []Step{{Provider: "nope", Model: "m"}}}, func(string) (llm.Provider, error) { return nil, otogi.ErrInvalid }, nil); !errors.Is(err, otogi.ErrInvalid) {
 		t.Fatalf("New with an unknown provider = %v", err)

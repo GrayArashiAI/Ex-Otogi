@@ -5,7 +5,8 @@
 // descriptor's Requires and looks it up with otogi.Lookup[Describer]. The
 // module also provides StickersService, the pictures operators keep for
 // agents to send, looked up with otogi.Lookup[Stickers], and
-// StickerAdminService, through which the management plane manages them.
+// StickerAdminService, through which the management plane manages them, and
+// ReferenceAdminService, through which it manages the reference pictures.
 package media
 
 import (
@@ -229,4 +230,62 @@ type StickerAdmin interface {
 	// when it is so already, and fails with ErrNoPack or ErrNoSticker.
 	Pack(ctx context.Context, pack string, sticker int, by string) error
 	Unpack(ctx context.Context, pack string, sticker int, by string) error
+}
+
+// ReferenceAdminService is the name the media module provides
+// ReferenceAdmin under. The management plane looks it up in the running
+// modules.
+const ReferenceAdminService = "media.references.admin"
+
+// Reference is a reference picture: a picture operators keep, with what it
+// shows, for pictures people send to be told apart by, such as whether one
+// shows the agent herself.
+type Reference struct {
+	ID int
+	// Description is what the picture shows, as the operator wrote it:
+	// who or what, and how it is drawn.
+	Description string
+	// MediaType is image/png, image/jpeg, image/gif, or image/webp; Size,
+	// its bytes.
+	MediaType string
+	Size      int64
+	SHA256    []byte
+	// AddedBy is who kept it, the management plane's caller; AddedAt, when.
+	AddedBy string
+	AddedAt time.Time
+}
+
+// ErrNoReference is the error for a reference picture that is not there.
+var ErrNoReference = errors.New("media: no such reference picture")
+
+// ReferenceRefusal is a reference picture not kept, and why: Reason is
+// what the media.reference record says (too large, not png, jpeg, gif, or
+// webp, already kept); Message says so to the operator; ID is the picture
+// already kept, for already kept.
+type ReferenceRefusal struct {
+	Reason  string
+	Message string
+	ID      int
+}
+
+func (e *ReferenceRefusal) Error() string { return "media: reference picture not kept: " + e.Reason }
+
+// ReferenceAdmin manages the reference pictures, with a media.reference
+// record for each change, by the given actor. It is safe for concurrent
+// use.
+type ReferenceAdmin interface {
+	// References returns every reference picture by number.
+	References(ctx context.Context) ([]Reference, error)
+	// Picture returns reference picture id itself, inline, with its type
+	// and SHA-256. It fails with ErrNoReference.
+	Picture(ctx context.Context, id int) (otogi.Media, error)
+	// Add keeps data, a PNG, JPEG, GIF, or WebP picture, with description.
+	// A picture not kept fails with *ReferenceRefusal.
+	Add(ctx context.Context, data []byte, description, by string) (Reference, error)
+	// Describe sets reference picture id's description. It fails with
+	// ErrNoReference.
+	Describe(ctx context.Context, id int, description, by string) (Reference, error)
+	// Remove removes reference picture id; its number is not used again.
+	// It fails with ErrNoReference.
+	Remove(ctx context.Context, id int, by string) error
 }
