@@ -90,8 +90,8 @@ function useWidth(ref: RefObject<HTMLElement | null>): number {
 }
 
 /** Pending is a picture on its way in: shown at the grid's end while the
- * module describes it, or with why it was refused. */
-type Pending = { key: string; name: string; preview?: string; refused?: string };
+ * module takes it, or with why it was refused. */
+export type Pending = { key: string; name: string; preview?: string; refused?: string };
 
 /** PackEdit is the pack dialog's state: a new pack, or the pack edited. */
 type PackEdit = { pack?: StickerPack } | undefined;
@@ -396,7 +396,7 @@ function agentsOfPack(chatSettings: unknown, pack: string | undefined): string[]
 }
 
 /** Empty fills the grid's place when it has nothing to show. */
-function Empty({ children }: { children: ReactNode }) {
+export function Empty({ children }: { children: ReactNode }) {
   return (
     <div className="surface-inset col-span-full flex flex-col items-center gap-3 rounded-xl px-4 py-10 text-center">
       <ImagePlus className="size-6 text-muted-foreground" />
@@ -543,7 +543,7 @@ function Grid({
           aria-label={`Sticker ${s.id}${s.description ? `: ${s.description}` : ", no description"}`}
           className="group relative flex flex-col gap-1.5 rounded-xl border border-transparent p-1.5 text-left outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring data-pressed:border-ring data-pressed:bg-accent data-pressed:ring-1 data-pressed:ring-ring"
         >
-          <Thumbnail id={s.id} />
+          <Thumbnail src={pictureURL(s.id)} />
           <span className="absolute top-2.5 left-2.5 rounded-md bg-background/88 px-1.5 font-mono text-xs tabular shadow-xs/5">
             {s.id}
           </span>
@@ -579,8 +579,9 @@ function Grid({
   );
 }
 
-/** Thumbnail is a sticker's picture in a square, or why it could not load. */
-function Thumbnail({ id }: { id: number }) {
+/** Thumbnail is a picture the module keeps, in a square, or why it could not
+ * load. */
+export function Thumbnail({ src }: { src: string }) {
   const [failed, setFailed] = useState(false);
   return (
     <span className="surface-inset flex aspect-square items-center justify-center overflow-hidden rounded-lg">
@@ -588,7 +589,7 @@ function Thumbnail({ id }: { id: number }) {
         <span className="px-2 text-center text-muted-foreground text-xs">Couldn't load</span>
       ) : (
         <img
-          src={pictureURL(id)}
+          src={src}
           alt=""
           loading="lazy"
           onError={() => setFailed(true)}
@@ -630,9 +631,17 @@ function LargePicture({ id }: { id: number }) {
   );
 }
 
-/** UploadCell is a picture being kept: its preview while the module
- * describes it, or why it was refused. */
-function UploadCell({ upload, onDismiss }: { upload: Pending; onDismiss: () => void }) {
+/** UploadCell is a picture being kept: its preview while the module takes
+ * it, saying so with busy, or why it was refused. */
+export function UploadCell({
+  upload,
+  onDismiss,
+  busy = "Describing…",
+}: {
+  upload: Pending;
+  onDismiss: () => void;
+  busy?: string;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // A block, not an expression: scrollIntoView returns a promise in newer
@@ -668,7 +677,7 @@ function UploadCell({ upload, onDismiss }: { upload: Pending; onDismiss: () => v
         </span>
       ) : (
         <span className="px-0.5 text-muted-foreground text-xs" aria-live="polite">
-          Describing…
+          {busy}
         </span>
       )}
     </div>

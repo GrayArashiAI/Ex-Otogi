@@ -271,6 +271,74 @@ export interface paths {
         patch: operations["edit-chat-memory"];
         trace?: never;
     };
+    "/api/modules/media/references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The reference pictures the media module keeps
+         * @description Every reference picture by number, with what it shows. Answers 503 while the media module is not running.
+         */
+        get: operations["list-references"];
+        put?: never;
+        /**
+         * Keep a reference picture
+         * @description The body is the picture: PNG, JPEG, GIF, or WebP, at most 20 MiB. Answers 201 with it, numbered, its description empty until set. A picture kept already is 409, the error's value its number; any other refusal is 422, the errors naming the reason. Recorded as media.reference by the caller.
+         */
+        post: operations["add-reference"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/media/references/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a reference picture
+         * @description Its number is not used again. Recorded as media.reference by the caller.
+         */
+        delete: operations["remove-reference"];
+        options?: never;
+        head?: never;
+        /**
+         * Set what a reference picture shows
+         * @description The description replaces the one it had. Recorded as media.reference by the caller.
+         */
+        patch: operations["describe-reference"];
+        trace?: never;
+    };
+    "/api/modules/media/references/{id}/picture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A reference picture itself
+         * @description The picture, with its type. A reference picture never changes, so it may be cached for good; its ETag is its SHA-256.
+         */
+        get: operations["get-reference-picture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/modules/media/sticker-packs": {
         parameters: {
             query?: never;
@@ -918,6 +986,10 @@ export interface components {
             address?: string;
             display_name?: string;
         };
+        "Describe-referenceRequest": {
+            /** @description What the picture shows: who or what, and how it is drawn. */
+            description: string;
+        };
         "Describe-stickerRequest": {
             /** @description What agents see of the sticker; empty for none. */
             description: string;
@@ -1086,6 +1158,9 @@ export interface components {
         "List-chat-messagesResponse": {
             messages: components["schemas"]["ChatMessage"][] | null;
             more: boolean;
+        };
+        "List-referencesResponse": {
+            references: components["schemas"]["Reference"][];
         };
         ListedChat: {
             /** Format: date-time */
@@ -1348,6 +1423,22 @@ export interface components {
             namespace: string;
             /** Format: int32 */
             version?: number;
+        };
+        Reference: {
+            /** Format: date-time */
+            added_at: string;
+            /** @description Who kept it: the control panel's user. */
+            added_by: string;
+            /** Format: int64 */
+            bytes: number;
+            /** @description What the picture shows, as the operator wrote it: who or what, and how it is drawn. */
+            description: string;
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+            /** @description The picture's SHA-256, in hex. */
+            sha256: string;
         };
         Relation: {
             extensions?: components["schemas"]["Extension"][] | null;
@@ -2157,6 +2248,164 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Memory"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List-referencesResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "add-reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reference"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "remove-reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The reference picture's number. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "describe-reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The reference picture's number. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Describe-referenceRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reference"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-reference-picture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The reference picture's number. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {
