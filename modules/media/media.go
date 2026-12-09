@@ -201,7 +201,7 @@ func (m *Module) handleOne(ctx context.Context, e otogi.Event, inv otogi.Invocat
 			if err == nil && d.Sticker == 0 {
 				var st contract.Description
 				var found bool
-				if st, data, found, err = m.lookAgain(ctx, inv, from, chat, k, md); found {
+				if st, data, found, err = m.lookAgain(ctx, inv, from, chat, k, md, nil); found {
 					d = st
 				}
 			}
@@ -232,6 +232,13 @@ func (m *Module) handleOne(ctx context.Context, e otogi.Event, inv otogi.Invocat
 			return err
 		}
 		if d, ok, err := m.kept(ctx, chat, k); err != nil || ok {
+			if err == nil && d.Sticker == 0 {
+				var st contract.Description
+				var found bool
+				if st, _, found, err = m.lookAgain(ctx, inv, from, chat, k, md, data); found {
+					d = st
+				}
+			}
 			res = result{d: d, err: err}
 			if err != nil || !m.keepsOriginal(d, md) {
 				return err

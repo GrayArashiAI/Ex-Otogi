@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"image"
 	"image/color"
@@ -226,5 +227,129 @@ func TestStickersKeptBeforeLooksGetThem(t *testing.T) {
 	var look []byte
 	if err := h.m.store.db.QueryRow(`SELECT look FROM stickers WHERE id = 1`).Scan(&look); err != nil || !bytes.Equal(look, lookFor(t, kept)) {
 		t.Fatalf("look = %x, %v; want the picture's", look, err)
+	}
+}
+
+// A picture known by where it is, described before looks were kept, gets
+// its look from the bytes fetched to learn its digest when it comes back,
+// fetched no more than that.
+func TestCopyKnownBySourceGetsItsLook(t *testing.T) {
+	h := newHarness(t, 1)
+	h.steps[0].answers = []answer{says(picture), says(picture)}
+	copyBytes := jpegBytes(t, face(false), 60)
+	if err := h.post("m1", h.telegramImage("https://tg/copy", copyBytes)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.store.db.Exec(`DELETE FROM looks`); err != nil {
+		t.Fatal(err)
+	}
+	h.sticker(stickerCall{args: "add 发呆", media: []otogi.Media{h.image("https://qq/kept", pngBytes(t, face(false)))}})
+
+	fetches := h.inv.fetches()
+	again := h.telegramImage("https://tg/copy-again", copyBytes)
+	if err := h.post("m2", again); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := h.lookup(again); !ok || d.Sticker != 1 || h.steps[0].calls() != 2 {
+		t.Fatalf("Lookup = %+v, %v after %d calls; want sticker 1, not described again", d, ok, h.steps[0].calls())
+	}
+	if n := h.inv.fetches() - fetches; n != 1 {
+		t.Fatalf("fetched %d times, want once, to learn its digest", n)
+	}
+}
+
+// flipped is look with the bits of mask flipped in its hash's last byte.
+func flipped(look []byte, mask byte) []byte {
+	out := bytes.Clone(look)
+	out[7] ^= mask
+	return out
+}
+
+// lowest is a mask of the lowest n bits, n up to 7.
+func lowest(n int) byte { return byte(1<<n - 1) }
+
+// lookedAt is a QQ picture under name whose look, as kept, is look.
+func (h *harness) lookedAt(name string, look []byte) otogi.Media {
+	h.t.Helper()
+	md := h.image("https://qq/"+name, []byte(name))
+	if err := h.m.store.putLook(context.Background(), key{Algorithm: "md5", Digest: md.Hashes[0].Value}, look, h.m.now()); err != nil {
+		h.t.Fatal(err)
+	}
+	return md
+}
+
+func (h *harness) stickerLook(id int) []byte {
+	h.t.Helper()
+	var look []byte
+	if err := h.m.store.db.QueryRow(`SELECT look FROM stickers WHERE id = ?`, id).Scan(&look); err != nil {
+		h.t.Fatal(err)
+	}
+	return look
+}
+
+// A picture is a sticker when its look is within sticker_distance bits of
+// the sticker's, and not when further.
+func TestStickerDistance(t *testing.T) {
+	for _, within := range []int{0, 2} {
+		h := newHarnessWith(t, 1, func(c *Config) { c.StickerDistance = within })
+		h.steps[0].answers = []answer{says(picture)}
+		h.sticker(stickerCall{args: "add 发呆", media: []otogi.Media{h.image("https://qq/kept", pngBytes(t, face(false)))}})
+		look := h.stickerLook(1)
+		limit := cmp.Or(within, defaultStickerDistance)
+		if d, _ := h.lookup(h.lookedAt("at the limit", flipped(look, lowest(limit)))); d.Sticker != 1 {
+			t.Errorf("sticker_distance %d: %d bits away is sticker %d, want 1", within, limit, d.Sticker)
+		}
+		if d, _ := h.lookup(h.lookedAt("past it", flipped(look, lowest(limit+1)))); d.Sticker != 0 {
+			t.Errorf("sticker_distance %d: %d bits away is sticker %d, want none", within, limit+1, d.Sticker)
+		}
+	}
+}
+
+// Of two stickers a picture looks like, it is the nearer, or the lower
+// numbered when they are as near.
+func TestNearestSticker(t *testing.T) {
+	h := newHarness(t, 1)
+	h.steps[0].answers = []answer{says(picture), says(picture)}
+	h.sticker(stickerCall{args: "add 发呆", media: []otogi.Media{h.image("https://qq/one", pngBytes(t, face(false)))}})
+	h.sticker(stickerCall{args: "add 走神", media: []otogi.Media{h.image("https://qq/two", pngBytes(t, face(true)))}})
+	look := h.stickerLook(1)
+	set := func(id int, look []byte) {
+		if err := h.m.store.setStickerLook(context.Background(), id, look); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(1, flipped(look, 1))
+	set(2, flipped(look, 2))
+	if d, _ := h.lookup(h.lookedAt("as near", look)); d.Sticker != 1 {
+		t.Errorf("1 bit from each: sticker %d, want 1", d.Sticker)
+	}
+	set(2, look)
+	if d, _ := h.lookup(h.lookedAt("nearer two", flipped(look, 4))); d.Sticker != 2 {
+		t.Errorf("2 bits from sticker 1, 1 from sticker 2: sticker %d, want 2", d.Sticker)
+	}
+}
+
+// A sticker with a transparent background, its edge half transparent, is
+// known in a copy flattened on white.
+func TestLookIsOnWhite(t *testing.T) {
+	const w, h = 120, 100
+	sticker := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			c := color.NRGBA{uint8(40 + 160*x/w), 60, uint8(200 - 100*y/h), 255}
+			switch r := (x-w/2)*(x-w/2) + (y-h/2)*(y-h/2); {
+			case r < h*h/9:
+				sticker.Set(x, y, c)
+			case r < h*h/6:
+				c.A = 128
+				sticker.Set(x, y, c)
+			}
+		}
+	}
+	flat := image.NewRGBA(sticker.Bounds())
+	draw.Draw(flat, flat.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(flat, flat.Bounds(), sticker, image.Point{}, draw.Over)
+	if d, alike := lookDistance(lookFor(t, pngBytes(t, sticker)), lookFor(t, pngBytes(t, flat))); !alike || d > defaultStickerDistance {
+		t.Fatalf("%d bits, alike %v; want the copy on white known", d, alike)
 	}
 }
