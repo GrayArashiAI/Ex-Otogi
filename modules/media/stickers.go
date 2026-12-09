@@ -255,8 +255,12 @@ func (m *Module) keepSticker(ctx context.Context, md otogi.Media, data []byte, d
 	if err != nil {
 		return sticker{}, false, err
 	}
+	look, err := lookOf(data)
+	if err != nil { // kept all the same, and known by its file alone
+		m.host.Logger().WarnContext(ctx, "media: a sticker without a look", "sha256", payload["sha256"], "error", err)
+	}
 	now := m.now()
-	st = sticker{SHA256: sum[:], MediaType: mediaType, Bytes: data, Size: int64(len(data)), Kind: d.Kind, Description: cmp.Or(description, d.Summary), AddedBy: by, AddedAt: now}
+	st = sticker{SHA256: sum[:], MediaType: mediaType, Bytes: data, Size: int64(len(data)), Kind: d.Kind, Description: cmp.Or(description, d.Summary), Look: look, AddedBy: by, AddedAt: now}
 	// The same picture kept twice at once: the second finds the first here.
 	id, existed, joined, err := m.store.addSticker(ctx, st, pack, by, now)
 	switch {

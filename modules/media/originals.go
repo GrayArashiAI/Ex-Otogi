@@ -63,6 +63,20 @@ func (s *store) original(ctx context.Context, k key, chat string) (mediaType str
 	return mediaType, data, true, nil
 }
 
+// originalBytes returns the kept picture under k, whatever chat it was seen
+// in: for its look, which no agent sees.
+func (s *store) originalBytes(ctx context.Context, k key) ([]byte, bool, error) {
+	var data []byte
+	err := s.db.QueryRowContext(ctx, `SELECT bytes FROM originals WHERE algorithm = ? AND digest = ?`, k.Algorithm, k.Digest).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("media store: read original: %w", err)
+	}
+	return data, true, nil
+}
+
 // pruneOriginals deletes the pictures whose descriptions are gone, then,
 // past limit bytes in all, the longest unseen until they fit; with limit 0,
 // all of them, as none are to be kept.
