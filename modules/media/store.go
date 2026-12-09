@@ -77,11 +77,40 @@ func (s *store) put(ctx context.Context, k key, d contract.Description, model st
 	return nil
 }
 
-// seen marks the description under k as seen at now, so it outlives the
-// pruning while the media keeps coming back.
+// seen marks the description and look under k as seen at now, so they
+// outlive the pruning while the media keeps coming back.
 func (s *store) seen(ctx context.Context, k key, now time.Time) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE descriptions SET seen_at = ? WHERE algorithm = ? AND digest = ?`, now.UnixMilli(), k.Algorithm, k.Digest); err != nil {
-		return fmt.Errorf("media store: mark seen: %w", err)
+	for _, q := range []string{
+		`UPDATE descriptions SET seen_at = ? WHERE algorithm = ? AND digest = ?`,
+		`UPDATE looks SET seen_at = ? WHERE algorithm = ? AND digest = ?`,
+	} {
+		if _, err := s.db.ExecContext(ctx, q, now.UnixMilli(), k.Algorithm, k.Digest); err != nil {
+			return fmt.Errorf("media store: mark seen: %w", err)
+		}
+	}
+	return nil
+}
+
+// look returns the look kept for the media under k.
+func (s *store) look(ctx context.Context, k key) ([]byte, bool, error) {
+	var look []byte
+	err := s.db.QueryRowContext(ctx, `SELECT look FROM looks WHERE algorithm = ? AND digest = ?`, k.Algorithm, k.Digest).Scan(&look)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("media store: read look: %w", err)
+	}
+	return look, true, nil
+}
+
+// putLook keeps look as the look of the media under k, seen at now.
+func (s *store) putLook(ctx context.Context, k key, look []byte, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO looks (algorithm, digest, look, seen_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (algorithm, digest) DO UPDATE SET look = excluded.look, seen_at = excluded.seen_at`,
+		k.Algorithm, k.Digest, look, now.UnixMilli())
+	if err != nil {
+		return fmt.Errorf("media store: keep look: %w", err)
 	}
 	return nil
 }
@@ -110,8 +139,8 @@ func (s *store) putSource(ctx context.Context, src string, k key, now time.Time)
 	return nil
 }
 
-// prune deletes descriptions and sources last seen before before, and
-// recent media from before recentBefore.
+// prune deletes descriptions, looks, and sources last seen before before,
+// and recent media from before recentBefore.
 func (s *store) prune(ctx context.Context, before, recentBefore time.Time) (int64, error) {
 	var n int64
 	for _, q := range []struct {
@@ -119,6 +148,7 @@ func (s *store) prune(ctx context.Context, before, recentBefore time.Time) (int6
 		at  time.Time
 	}{
 		{`DELETE FROM descriptions WHERE seen_at < ?`, before},
+		{`DELETE FROM looks WHERE seen_at < ?`, before},
 		{`DELETE FROM sources WHERE seen_at < ?`, before},
 		{`DELETE FROM recent_media WHERE at < ?`, recentBefore},
 	} {
@@ -176,9 +206,12 @@ type sticker struct {
 	Kind      contract.Kind
 	// Description is what agents see of it; empty, they do not see it.
 	Description string
-	AddedBy     string
-	AddedAt     time.Time
-	Packs       []string
+	// Look is its picture's look (look.go), only written: nil for a
+	// picture that does not decode, which is known by its file alone.
+	Look    []byte
+	AddedBy string
+	AddedAt time.Time
+	Packs   []string
 }
 
 // kept is st as an operator manages it.
@@ -210,10 +243,10 @@ func (s *store) addSticker(ctx context.Context, st sticker, pack, by string, now
 		}
 	}
 	sum := md5.Sum(st.Bytes)
-	res, err := tx.ExecContext(ctx, `INSERT INTO stickers (sha256, md5, media_type, bytes, kind, description, added_by, added_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	res, err := tx.ExecContext(ctx, `INSERT INTO stickers (sha256, md5, media_type, bytes, kind, description, look, added_by, added_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (sha256) DO NOTHING`,
-		st.SHA256, sum[:], st.MediaType, st.Bytes, string(st.Kind), st.Description, by, now.UnixMilli())
+		st.SHA256, sum[:], st.MediaType, st.Bytes, string(st.Kind), st.Description, st.Look, by, now.UnixMilli())
 	if err != nil {
 		return 0, false, false, fmt.Errorf("media store: keep sticker: %w", err)
 	}
@@ -267,6 +300,65 @@ func (s *store) stickerByKey(ctx context.Context, k key) (sticker, bool, error) 
 	}
 	st.Kind = contract.Kind(kind)
 	return st, true, nil
+}
+
+// stickerByLook returns the kept sticker with a description whose look is
+// nearest look, within within bits and alike in color, without its bytes,
+// and how many bits apart the two are; the lower number when two are as
+// near.
+func (s *store) stickerByLook(ctx context.Context, look []byte, within int) (sticker, int, bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, description, look FROM stickers WHERE look IS NOT NULL AND description != '' ORDER BY id`)
+	if err != nil {
+		return sticker{}, 0, false, fmt.Errorf("media store: read sticker: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var best sticker
+	nearest := -1
+	for rows.Next() {
+		var st sticker
+		var kind string
+		var theirs []byte
+		if err := rows.Scan(&st.ID, &kind, &st.Description, &theirs); err != nil {
+			return sticker{}, 0, false, fmt.Errorf("media store: read sticker: %w", err)
+		}
+		if d, alike := lookDistance(look, theirs); alike && d <= within && (nearest < 0 || d < nearest) {
+			st.Kind = contract.Kind(kind)
+			best, nearest = st, d
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return sticker{}, 0, false, fmt.Errorf("media store: read sticker: %w", err)
+	}
+	return best, nearest, nearest >= 0, nil
+}
+
+// unlooked returns the numbers of the stickers kept without a look.
+func (s *store) unlooked(ctx context.Context) ([]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM stickers WHERE look IS NULL ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("media store: list stickers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []int
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("media store: list stickers: %w", err)
+		}
+		out = append(out, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("media store: list stickers: %w", err)
+	}
+	return out, nil
+}
+
+// setStickerLook sets sticker id's look.
+func (s *store) setStickerLook(ctx context.Context, id int, look []byte) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE stickers SET look = ? WHERE id = ?`, look, id); err != nil {
+		return fmt.Errorf("media store: keep sticker look: %w", err)
+	}
+	return nil
 }
 
 // stickerByDigest returns the number of the sticker with digest sum.

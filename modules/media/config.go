@@ -15,7 +15,14 @@ type Config struct {
 	Language   string          `json:"language,omitempty" default:"English" minLength:"1" doc:"The language descriptions are written in, for example Chinese. Text on images is copied as it is."`
 	Pictures   *PicturesConfig `json:"pictures,omitempty" doc:"Keep the pictures and animations described, in the module's database and so in its backups, for agents to look at one again (chat's media.examine) after the platform's link to it expired, as QQ's do in about an hour. Unset keeps none: agents fetch a picture again, as they do videos, which are never kept."`
 	MaxMediaMB int             `json:"max_media_mb,omitempty" minimum:"1" default:"25" unit:"MB" doc:"The largest picture, animation, or video described or examined, in MiB; a larger one is left undescribed, as media.skipped records. It bounds memory, not any API: describing holds a piece about 2.3 times over, and several messages' media are described at once. QQ video takes about 1.7 MB per 21 seconds, so 25 MiB is some four minutes of it; Eku described videos of up to 50 MB."`
+	// StickerDistance is how far a picture's look may be from a kept
+	// sticker's for the picture to be known as the sticker (look.go).
+	StickerDistance int `json:"sticker_distance,omitempty" minimum:"1" maximum:"16" default:"4" doc:"A picture that is not a kept sticker's file but looks like one, its first frame within this many of 64 bits of the sticker's and alike in color, is known as the sticker: QQ hands a sticker posted through it back recompressed, as a still of its first frame, or with its EXIF rewritten. Of Eku's, such copies were 0 bits from their stickers, her two most alike stickers 7 bits apart, and any other picture her chats kept 14 bits from the nearest sticker of its color."`
 }
+
+// defaultStickerDistance is the sticker distance when sticker_distance is
+// unset.
+const defaultStickerDistance = 4
 
 // defaultMaxMediaMB is the largest media described when max_media_mb is
 // unset.

@@ -925,6 +925,11 @@ func TestPrune(t *testing.T) {
 	if err := h.m.store.put(ctx, recent, d, "m", day); err != nil {
 		t.Fatal(err)
 	}
+	for _, k := range []key{old, recent} {
+		if err := h.m.store.putLook(ctx, k, make([]byte, lookSize), day); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := h.m.store.seen(ctx, recent, day.AddDate(0, 0, 20)); err != nil {
 		t.Fatal(err)
 	}
@@ -943,8 +948,14 @@ func TestPrune(t *testing.T) {
 		t.Fatal(err)
 	}
 	n, err := h.m.store.prune(ctx, later, later.Add(-recentMedia))
-	if err != nil || n != 3 {
-		t.Fatalf("prune = %d, %v; want 3 rows", n, err)
+	if err != nil || n != 4 {
+		t.Fatalf("prune = %d, %v; want 4 rows", n, err)
+	}
+	if _, ok, _ := h.m.store.look(ctx, old); ok {
+		t.Error("the old look is still kept")
+	}
+	if _, ok, _ := h.m.store.look(ctx, recent); !ok {
+		t.Error("the recently seen look was pruned")
 	}
 	if _, ok, _ := h.m.store.recent(ctx, from, "old-message", time.Time{}); ok {
 		t.Error("the old message's media is still kept")

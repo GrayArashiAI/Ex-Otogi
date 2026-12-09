@@ -3,7 +3,9 @@
 // provides the descriptions as the service contract.Service. It describes
 // in its own Handle, as messages arrive; other modules only wait for or
 // look up the result. A picture whose driver gives its digest (QQ's MD5) is
-// known again without fetching it, unless its original is to be kept.
+// known again without fetching it, unless its original is to be kept or it
+// has no look yet (look.go): a kept sticker is known by its look too, in a
+// file of its own.
 //
 // With pictures set, it keeps the pictures and animations it describes, for
 // Examine, which answers an agent's question about a piece of media: from
@@ -15,6 +17,7 @@
 package media
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -46,6 +49,7 @@ type Module struct {
 	steps     []step
 	keep      int64 // the most the pictures kept may take, 0 when none are kept
 	largest   int64 // the largest media described or examined, in bytes
+	distance  int   // how many bits a picture's look may be from a sticker's
 	language  string
 	operators func() []string
 	store     *store
@@ -66,7 +70,8 @@ func New(cfg Config, providers func(string) (llm.Provider, error), operators fun
 	if language == "" {
 		language = defaultLanguage
 	}
-	return &Module{steps: steps, keep: cfg.keepBytes(), largest: cfg.largestBytes(), language: language, operators: operators, waits: newWaits(time.Now), now: time.Now}, nil
+	return &Module{steps: steps, keep: cfg.keepBytes(), largest: cfg.largestBytes(), distance: cmp.Or(cfg.StickerDistance, defaultStickerDistance),
+		language: language, operators: operators, waits: newWaits(time.Now), now: time.Now}, nil
 }
 
 // Descriptor declares the module: it describes the media of people's new
@@ -85,8 +90,9 @@ func (*Module) Descriptor() otogi.ModuleDescriptor {
 	}
 }
 
-// Start opens the database, provides the media service, the stickers for
-// agents, and their management, and schedules pruning.
+// Start opens the database, gives the stickers kept without a look theirs,
+// provides the media service, the stickers for agents, and their
+// management, and schedules pruning.
 func (m *Module) Start(ctx context.Context, host otogi.Host) error {
 	db, err := host.Database(ctx)
 	if err != nil {
@@ -96,6 +102,9 @@ func (m *Module) Start(ctx context.Context, host otogi.Host) error {
 		return err
 	}
 	m.host = host
+	if err := m.lookStickers(ctx); err != nil {
+		return err
+	}
 	if err := host.Provide(contract.Service, contract.Describer(m)); err != nil {
 		return err
 	}
@@ -188,12 +197,20 @@ func (m *Module) handleOne(ctx context.Context, e otogi.Event, inv otogi.Invocat
 	}
 	if k.Algorithm != "" {
 		if d, ok, err := m.kept(ctx, chat, k); err != nil || ok {
+			var data []byte
+			if err == nil && d.Sticker == 0 {
+				var st contract.Description
+				var found bool
+				if st, data, found, err = m.lookAgain(ctx, inv, from, chat, k, md); found {
+					d = st
+				}
+			}
 			res = result{d: d, err: err}
 			if err != nil || !m.keepsOriginal(d, md) {
 				return err
 			}
 			m.waits.finish(wk, res) // the description first: keeping the picture does not hold it up
-			return m.keepAgain(ctx, inv, from, chat, k, md, nil)
+			return m.keepAgain(ctx, inv, from, chat, k, md, data)
 		}
 	}
 	data := md.Source.Inline
@@ -222,6 +239,10 @@ func (m *Module) handleOne(ctx context.Context, e otogi.Event, inv otogi.Invocat
 			m.waits.finish(wk, res)
 			return m.keepAgain(ctx, inv, from, chat, k, md, data)
 		}
+	}
+	if d, ok, err := m.lookFetched(ctx, chat, k, data); err != nil || ok {
+		res = result{d: d, err: err}
+		return err
 	}
 	p, err := m.prepare(md, data)
 	if err != nil {
@@ -290,42 +311,64 @@ func withID(d contract.Description, k key) contract.Description {
 }
 
 // kept returns what is kept of the media under k, seen in chat from: the
-// sticker it is, recorded as described from the sticker since no model was
-// asked, or else its description; either way its description is marked
-// seen.
+// sticker it is, recorded as knownSticker records it, or else its
+// description; either way its description and look are marked seen.
 func (m *Module) kept(ctx context.Context, from string, k key) (contract.Description, bool, error) {
-	d, ok, err := m.stickerOf(ctx, k)
+	d, ok, err := m.knownSticker(ctx, from, k)
 	if err != nil {
 		return d, false, err
 	}
-	if ok {
-		m.host.Record(ctx, otogi.Record{Kind: "media.described", Outcome: "ok", Payload: map[string]any{
-			"from": from, "key": k.String(), "sticker": d.Sticker, "kind": d.Kind, "summary": d.Summary, "text": d.Text}})
-	} else if d, ok, err = m.store.get(ctx, k); err != nil || !ok {
-		return d, ok, err
+	if !ok {
+		if d, ok, err = m.store.get(ctx, k); err != nil || !ok {
+			return d, ok, err
+		}
 	}
 	return withID(d, k), true, m.store.seen(ctx, k, m.now())
+}
+
+// knownSticker returns the kept sticker the media under k, seen in chat
+// from, is, recorded as described from the sticker since no model was
+// asked, with how far its look was from the sticker's when it is not the
+// sticker's file.
+func (m *Module) knownSticker(ctx context.Context, from string, k key) (contract.Description, bool, error) {
+	d, distance, ok, err := m.stickerOf(ctx, k)
+	if err != nil || !ok {
+		return d, false, err
+	}
+	payload := map[string]any{"from": from, "key": k.String(), "sticker": d.Sticker, "kind": d.Kind, "summary": d.Summary, "text": d.Text}
+	if distance >= 0 {
+		payload["look_distance"] = distance
+	}
+	m.host.Record(ctx, otogi.Record{Kind: "media.described", Outcome: "ok", Payload: payload})
+	return d, true, nil
 }
 
 // stickerOf returns the kept sticker under k as a description: its number
 // and its description, which is read each time, so a rewrite applies at
 // once, with the kind and text of the media's description while there is
-// one, else the kind it was kept with. A sticker with no description is
-// none here: it is described like any picture, and known once it has one.
-func (m *Module) stickerOf(ctx context.Context, k key) (contract.Description, bool, error) {
+// one, else the kind it was kept with. It is the sticker whose file is
+// the media's, or else the one whose look is nearest the media's, within
+// sticker_distance; distance is how many bits apart those looks are, -1
+// for the sticker's file. A sticker with no description is none here: it
+// is described like any picture, and known once it has one.
+func (m *Module) stickerOf(ctx context.Context, k key) (d contract.Description, distance int, ok bool, err error) {
 	st, ok, err := m.store.stickerByKey(ctx, k)
-	if err != nil || !ok || st.Description == "" {
-		return contract.Description{}, false, err
+	distance = -1
+	if err == nil && !ok {
+		st, distance, ok, err = m.stickerByLook(ctx, k)
 	}
-	d := contract.Description{Kind: st.Kind, Summary: st.Description, Sticker: st.ID}
+	if err != nil || !ok || st.Description == "" {
+		return contract.Description{}, 0, false, err
+	}
+	d = contract.Description{Kind: st.Kind, Summary: st.Description, Sticker: st.ID}
 	described, ok, err := m.store.get(ctx, k)
 	if err != nil {
-		return contract.Description{}, false, err
+		return contract.Description{}, 0, false, err
 	}
 	if ok {
 		d.Kind, d.Text = described.Kind, described.Text
 	}
-	return d, true, nil
+	return d, distance, true, nil
 }
 
 // Describe returns the description of md, waiting until ctx ends for
@@ -365,7 +408,7 @@ func (m *Module) Lookup(ctx context.Context, from otogi.Destination, md otogi.Me
 			return contract.Description{}, false, err
 		}
 	}
-	if d, ok, err := m.stickerOf(ctx, k); err != nil || ok {
+	if d, _, ok, err := m.stickerOf(ctx, k); err != nil || ok {
 		return d, ok, err
 	}
 	d, ok, err := m.store.get(ctx, k)
