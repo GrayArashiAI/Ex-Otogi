@@ -32,6 +32,9 @@ import (
 // On Eku's 32 stickers and the 896 pictures their chats kept, the copies of
 // stickers were 0 bits from them, two stickers 7 bits apart at the least,
 // and any other picture 14 bits from the nearest sticker of its color.
+// Cells that are equal, as a flat background's are, tip either way in a
+// lossy copy; a dead zone between neighbors would hide that, but at 2 of
+// 255 it brought those two stickers 4 bits apart, so there is none.
 const (
 	lookCols, lookRows = 9, 8
 	lookSize           = 8 + 3 // the hash, big-endian, then red, green, and blue
@@ -69,28 +72,32 @@ func (m *Module) lookFetched(ctx context.Context, chat string, k key, data []byt
 }
 
 // lookAgain gives md, under k, described before looks were kept and seen
-// again in chat, its look, from its kept original or else fetched once
-// more, and returns the kept sticker it then is, and the bytes it fetched,
-// for keeping the picture. Media with a look is left as it is; a fetch
-// that fails leaves it without one until it comes back.
-func (m *Module) lookAgain(ctx context.Context, inv otogi.Invocation, from otogi.Destination, chat string, k key, md otogi.Media) (contract.Description, []byte, bool, error) {
+// again in chat, its look, and returns the kept sticker it then is, and
+// the bytes it fetched, for keeping the picture. The look is taken from
+// data, md's bytes when they were fetched already, else from md's kept
+// original, else from md fetched once more. Media with a look is left as
+// it is; a fetch that fails leaves it without one until it comes back.
+func (m *Module) lookAgain(ctx context.Context, inv otogi.Invocation, from otogi.Destination, chat string, k key, md otogi.Media, data []byte) (contract.Description, []byte, bool, error) {
 	if _, ok, err := m.store.look(ctx, k); err != nil || ok {
 		return contract.Description{}, nil, false, err
 	}
-	data, kept, err := m.store.originalBytes(ctx, k)
-	if err != nil {
-		return contract.Description{}, nil, false, err
-	}
 	var fetched []byte
-	if !kept {
-		fetched = md.Source.Inline
-		if md.Source.Kind != otogi.MediaSourceInline {
-			if fetched, err = inv.FetchMedia(ctx, from, md.Source); err != nil {
-				m.host.Logger().WarnContext(ctx, "media: fetch for a look", "key", k.String(), "error", err)
-				return contract.Description{}, nil, false, nil
-			}
+	if data == nil {
+		var kept bool
+		var err error
+		if data, kept, err = m.store.originalBytes(ctx, k); err != nil {
+			return contract.Description{}, nil, false, err
 		}
-		data = fetched
+		if !kept {
+			fetched = md.Source.Inline
+			if md.Source.Kind != otogi.MediaSourceInline {
+				if fetched, err = inv.FetchMedia(ctx, from, md.Source); err != nil {
+					m.host.Logger().WarnContext(ctx, "media: fetch for a look", "key", k.String(), "error", err)
+					return contract.Description{}, nil, false, nil
+				}
+			}
+			data = fetched
+		}
 	}
 	d, ok, err := m.lookFetched(ctx, chat, k, data)
 	return d, fetched, ok, err
