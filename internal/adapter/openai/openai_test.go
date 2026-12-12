@@ -132,11 +132,17 @@ func finished(reason string) string {
 
 func setup(t *testing.T, responses ...func(http.ResponseWriter, *http.Request)) (*Provider, *server, *recorder) {
 	t.Helper()
+	return setupServing(t, nil, responses...)
+}
+
+// setupServing is setup for a service that runs the named built-in tools.
+func setupServing(t *testing.T, serverTools []string, responses ...func(http.ResponseWriter, *http.Request)) (*Provider, *server, *recorder) {
+	t.Helper()
 	srv := &server{responses: responses}
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	rec := &recorder{}
-	p, err := New(Config{Name: "deepseek", BaseURL: ts.URL + "/", APIKey: "key", Recorder: rec, Logger: quiet})
+	p, err := New(Config{Name: "deepseek", BaseURL: ts.URL + "/", APIKey: "key", ServerTools: serverTools, Recorder: rec, Logger: quiet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +346,7 @@ func TestToolCallRoundTrip(t *testing.T) {
 // DeepSeek's web search runs on the server: the reply cites its pages, the
 // steps stay in Native, and the progress and the tool use go to the record.
 func TestWebSearch(t *testing.T) {
-	p, srv, rec := setup(t, fixture(t, "search"))
+	p, srv, rec := setupServing(t, []string{llm.BuiltinWebSearch}, fixture(t, "search"))
 	reminder := llm.ToolSpec{Function: &llm.Function{Name: "set_reminder", Description: "d"}}
 	resp, err := p.Generate(context.Background(), llm.Request{Model: "deepseek-flash", Turns: []llm.Turn{userText("Latest Go?")}, Tools: []llm.ToolSpec{{Builtin: llm.BuiltinWebSearch}, reminder}}, nil)
 	if err != nil {
@@ -374,7 +380,7 @@ func TestWebSearch(t *testing.T) {
 // A page DeepSeek read comes back signed; the next turn sends the signature
 // back so the model still has the page, and records keep only its digest.
 func TestReadURL(t *testing.T) {
-	p, srv, rec := setup(t, fixture(t, "readurl"), fixture(t, "text"))
+	p, srv, rec := setupServing(t, []string{llm.BuiltinURLContext}, fixture(t, "readurl"), fixture(t, "text"))
 	read := userText("Read https://go.dev/doc/devel/release")
 	resp, err := p.Generate(context.Background(), llm.Request{Model: "deepseek-flash", Turns: []llm.Turn{read}, Tools: []llm.ToolSpec{{Builtin: llm.BuiltinURLContext}}}, nil)
 	if err != nil {
@@ -403,6 +409,73 @@ func TestUnsupportedTool(t *testing.T) {
 	_, err := p.Generate(context.Background(), llm.Request{Model: "m", Turns: []llm.Turn{userText("hi")}, Tools: []llm.ToolSpec{{Builtin: llm.BuiltinCodeExecution}}}, nil)
 	if !errors.Is(err, otogi.ErrUnsupported) || len(srv.requests()) != 0 {
 		t.Fatalf("err = %v, %d requests", err, len(srv.requests()))
+	}
+}
+
+// A service sends the built-in tools it runs under their own names, beside
+// the functions.
+func TestServerToolsSent(t *testing.T) {
+	p, srv, _ := setupServing(t, []string{llm.BuiltinWebSearch, llm.BuiltinURLContext}, fixture(t, "text"))
+	reminder := llm.ToolSpec{Function: &llm.Function{Name: "set_reminder", Description: "d"}}
+	tools := []llm.ToolSpec{{Builtin: llm.BuiltinWebSearch}, {Builtin: llm.BuiltinURLContext}, reminder}
+	if _, err := p.Generate(context.Background(), llm.Request{Model: "m", Turns: []llm.Turn{userText("hi")}, Tools: tools}, nil); err != nil {
+		t.Fatal(err)
+	}
+	sent, _ := srv.requests()[0]["tools"].([]any)
+	if len(sent) != 3 || !reflect.DeepEqual(sent[0], map[string]any{"type": "deepseek_web_search"}) ||
+		!reflect.DeepEqual(sent[1], map[string]any{"type": "deepseek_read_url"}) || sent[2].(map[string]any)["type"] != "function" {
+		t.Fatalf("tools = %v", sent)
+	}
+}
+
+// A built-in the service does not run is refused before anything is sent, and
+// the refusal is a record naming the tools as the caller asked for them.
+func TestUnsupportedBuiltinRecorded(t *testing.T) {
+	for name, serverTools := range map[string][]string{"none": nil, "another": {llm.BuiltinURLContext}} {
+		t.Run(name, func(t *testing.T) {
+			p, srv, rec := setupServing(t, serverTools, fixture(t, "text"))
+			req := llm.Request{Model: "m", Turns: []llm.Turn{userText("hi")}, Tools: []llm.ToolSpec{{Builtin: llm.BuiltinWebSearch}}}
+			_, err := p.Generate(context.Background(), req, nil)
+			if !errors.Is(err, otogi.ErrUnsupported) || len(srv.requests()) != 0 {
+				t.Fatalf("err = %v, %d requests", err, len(srv.requests()))
+			}
+			r := rec.last(t)
+			got := payload(t, r)
+			if r.Kind != "llm.failed" || !reflect.DeepEqual(asJSON(t, got["tools"]), []any{map[string]any{"builtin": "web_search"}}) ||
+				!strings.Contains(got["error"].(string), "server_tools") {
+				t.Fatalf("record = %+v", r)
+			}
+		})
+	}
+}
+
+func TestRunsBuiltin(t *testing.T) {
+	for _, tc := range []struct {
+		serverTools []string
+		want        map[string]bool
+	}{
+		{nil, map[string]bool{llm.BuiltinWebSearch: false, llm.BuiltinURLContext: false, llm.BuiltinCodeExecution: false}},
+		{[]string{llm.BuiltinWebSearch}, map[string]bool{llm.BuiltinWebSearch: true, llm.BuiltinURLContext: false, llm.BuiltinCodeExecution: false}},
+	} {
+		p, _, _ := setupServing(t, tc.serverTools)
+		for name, want := range tc.want {
+			if got := p.RunsBuiltin(name); got != want {
+				t.Errorf("server_tools %v: RunsBuiltin(%q) = %v, want %v", tc.serverTools, name, got, want)
+			}
+		}
+	}
+}
+
+// A completed call records the tools as they went on the wire.
+func TestRecordWireTools(t *testing.T) {
+	p, _, rec := setupServing(t, []string{llm.BuiltinWebSearch}, fixture(t, "text"))
+	reminder := llm.ToolSpec{Function: &llm.Function{Name: "set_reminder", Description: "d"}}
+	if _, err := p.Generate(context.Background(), llm.Request{Model: "m", Turns: []llm.Turn{userText("hi")}, Tools: []llm.ToolSpec{{Builtin: llm.BuiltinWebSearch}, reminder}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	tools, _ := asJSON(t, payload(t, rec.last(t))["tools"]).([]any)
+	if len(tools) != 2 || !reflect.DeepEqual(tools[0], map[string]any{"type": "deepseek_web_search"}) || tools[1].(map[string]any)["type"] != "function" {
+		t.Fatalf("recorded tools = %v", tools)
 	}
 }
 

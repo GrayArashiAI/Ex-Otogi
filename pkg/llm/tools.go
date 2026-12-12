@@ -23,6 +23,14 @@ const (
 	BuiltinCodeExecution = "code_execution"
 )
 
+// BuiltinRunner is a Provider that runs some built-in tools itself.
+// A Provider that is not one runs none.
+type BuiltinRunner interface {
+	// RunsBuiltin reports whether the provider runs the built-in tool
+	// named, such as BuiltinWebSearch, when a request lists it.
+	RunsBuiltin(name string) bool
+}
+
 // ToolSpec offers the model one tool: a provider built-in or a function.
 type ToolSpec struct {
 	// Builtin names a built-in tool, such as BuiltinWebSearch.

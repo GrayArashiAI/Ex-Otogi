@@ -29,12 +29,13 @@ type streamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
 }
 
-// builtins are the built-in tools the service runs itself, by their wire
-// type: DeepSeek's server tools.
+// builtins are the wire types of the built-in tools a service may run
+// itself: DeepSeek's server tools.
 var builtins = map[string]string{llm.BuiltinWebSearch: "deepseek_web_search", llm.BuiltinURLContext: "deepseek_read_url"}
 
-// toolList declares the request's tools on the wire.
-func toolList(specs []llm.ToolSpec) ([]map[string]any, error) {
+// toolList declares the request's tools on the wire. A built-in goes only if
+// the service runs it, as server says.
+func toolList(specs []llm.ToolSpec, server map[string]bool) ([]map[string]any, error) {
 	var tools []map[string]any
 	for _, s := range specs {
 		switch {
@@ -44,10 +45,10 @@ func toolList(specs []llm.ToolSpec) ([]map[string]any, error) {
 				fn["parameters"] = s.Function.Parameters
 			}
 			tools = append(tools, map[string]any{"type": "function", "function": fn})
-		case builtins[s.Builtin] != "":
+		case server[s.Builtin] && builtins[s.Builtin] != "":
 			tools = append(tools, map[string]any{"type": builtins[s.Builtin]})
 		default:
-			return nil, fmt.Errorf("tool %q: %w", s.Builtin, otogi.ErrUnsupported)
+			return nil, fmt.Errorf("tool %q: not among this service's server_tools: %w", s.Builtin, otogi.ErrUnsupported)
 		}
 	}
 	return tools, nil

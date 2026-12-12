@@ -36,6 +36,8 @@ type geminiSettings struct {
 type openAISettings struct {
 	BaseURL string       `json:"base_url" doc:"The API's base, without /chat/completions, for example https://api.deepseek.com or https://api.openai.com/v1."`
 	APIKey  otogi.Secret `json:"api_key" doc:"The key that authenticates requests."`
+	// ServerTools are the built-ins the service runs itself.
+	ServerTools []string `json:"server_tools,omitempty" enum:"web_search,url_context" doc:"Built-in tools the service runs itself: DeepSeek runs both, as its server tools deepseek_web_search and deepseek_read_url. Leave empty for any other service; an agent on it searches through its search setting, and saving an agent that lists a built-in its provider does not run is refused."`
 }
 
 type typeSafeSettings struct {
@@ -145,7 +147,7 @@ func buildProviders(c modelsSettings, secret func(name string) (string, bool), r
 		if err != nil {
 			return providers{}, &otogi.SettingError{Path: "openai." + name + ".api_key", Err: err}
 		}
-		p, err := openai.New(openai.Config{Name: name, BaseURL: o.BaseURL, APIKey: key, Recorder: recorder, Logger: log.With("component", "llm:"+name)})
+		p, err := openai.New(openai.Config{Name: name, BaseURL: o.BaseURL, APIKey: key, ServerTools: o.ServerTools, Recorder: recorder, Logger: log.With("component", "llm:"+name)})
 		if err != nil {
 			return providers{}, fmt.Errorf("openai.%s: %w", name, err)
 		}

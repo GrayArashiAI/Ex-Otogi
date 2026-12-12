@@ -45,6 +45,10 @@ type Config struct {
 	BaseURL string
 	// APIKey authenticates requests.
 	APIKey string
+	// ServerTools names the built-in tools the service runs itself:
+	// llm.BuiltinWebSearch, llm.BuiltinURLContext. A request that lists any
+	// other built-in is refused.
+	ServerTools []string
 	// Recorder receives one record per call.
 	Recorder otogi.Recorder
 	// Logger receives diagnostics.
@@ -56,6 +60,7 @@ type Provider struct {
 	name     string
 	endpoint string
 	key      string
+	server   map[string]bool
 	client   *http.Client
 	recorder otogi.Recorder
 	log      *slog.Logger
@@ -73,11 +78,19 @@ func New(cfg Config) (*Provider, error) {
 	case cfg.APIKey == "":
 		return nil, fmt.Errorf("openai %s: an API key is required: %w", cfg.Name, otogi.ErrInvalid)
 	}
+	server := map[string]bool{}
+	for _, name := range cfg.ServerTools {
+		server[name] = true
+	}
 	return &Provider{
-		name: cfg.Name, endpoint: strings.TrimSuffix(cfg.BaseURL, "/") + "/chat/completions", key: cfg.APIKey,
+		name: cfg.Name, endpoint: strings.TrimSuffix(cfg.BaseURL, "/") + "/chat/completions", key: cfg.APIKey, server: server,
 		client: &http.Client{}, recorder: cfg.Recorder, log: cfg.Logger, backoff: time.Second,
 	}, nil
 }
+
+// RunsBuiltin reports whether the service runs the built-in tool itself, as
+// its ServerTools say.
+func (p *Provider) RunsBuiltin(name string) bool { return p.server[name] }
 
 // Generate runs one turn; see llm.Provider.
 func (p *Provider) Generate(ctx context.Context, req llm.Request, partial func(otogi.Message) error) (llm.Response, error) {
@@ -86,9 +99,11 @@ func (p *Provider) Generate(ctx context.Context, req llm.Request, partial func(o
 	if err != nil {
 		return llm.Response{}, err
 	}
-	tools, err := toolList(req.Tools)
+	tools, err := toolList(req.Tools, p.server)
 	if err != nil {
-		return llm.Response{}, fmt.Errorf("openai %s: %w", p.name, err)
+		err = fmt.Errorf("openai %s: %w", p.name, err)
+		p.record(ctx, req, messages, replaced, &call{started: started, name: p.name}, llm.Response{}, req.Tools, err)
+		return llm.Response{}, err
 	}
 	body, err := json.Marshal(request{
 		Model: req.Model, Messages: messages, Stream: true, StreamOptions: streamOptions{IncludeUsage: true},
@@ -125,7 +140,7 @@ func (p *Provider) Generate(ctx context.Context, req llm.Request, partial func(o
 		err = fmt.Errorf("openai %s: %w", p.name, ctx.Err())
 	}
 	resp := c.response()
-	p.record(ctx, req, messages, replaced, c, resp, err)
+	p.record(ctx, req, messages, replaced, c, resp, tools, err)
 	if err != nil {
 		return llm.Response{}, err
 	}
@@ -207,11 +222,11 @@ var errStopped = errors.New("stopped by the caller")
 const slowCall = 60 * time.Second
 
 // record writes the call's one event log record.
-func (p *Provider) record(ctx context.Context, req llm.Request, messages []json.RawMessage, replaced []replacedPart, c *call, resp llm.Response, err error) {
+func (p *Provider) record(ctx context.Context, req llm.Request, messages []json.RawMessage, replaced []replacedPart, c *call, resp llm.Response, tools any, err error) {
 	work, _ := otogi.WorkFrom(ctx)
 	payload := map[string]any{
 		"module": work.Module, "origin": work.Origin, "model": req.Model,
-		"system": req.System, "thinking": req.Thinking, "max_output": req.MaxOutput, "temperature": req.Temperature, "tools": req.Tools,
+		"system": req.System, "thinking": req.Thinking, "max_output": req.MaxOutput, "temperature": req.Temperature, "tools": tools,
 		"messages": digest(messages),
 		"reply":    resp.Markdown, "reasoning": c.reasoning.String(), "calls": resp.Turn.Calls, "sources": resp.Sources,
 		"finish": resp.Finish, "reason": resp.Reason, "usage": resp.Usage, "http": c.attempts,

@@ -565,3 +565,26 @@ func TestRecordsShowWhereTimeWent(t *testing.T) {
 		t.Errorf("body done after %s, before the stream ended", x.BodyDone)
 	}
 }
+
+func TestRunsBuiltin(t *testing.T) {
+	p, _ := newProvider(t, &server{})
+	for name, want := range map[string]bool{llm.BuiltinWebSearch: true, llm.BuiltinURLContext: true, llm.BuiltinCodeExecution: true, "maps": false} {
+		if got := p.RunsBuiltin(name); got != want {
+			t.Errorf("RunsBuiltin(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// A completed call records the tools as they went on the wire.
+func TestRecordWireTools(t *testing.T) {
+	s := &server{responses: []func(http.ResponseWriter, *http.Request){stream(output, text("Hi."), completed)}}
+	p, rec := newProvider(t, s)
+	reminder := llm.ToolSpec{Function: &llm.Function{Name: "set_reminder", Description: "d"}}
+	if _, err := p.Generate(context.Background(), llm.Request{Model: "m", Turns: []llm.Turn{userTurn(otogi.Part{Kind: otogi.PartText, Text: "hi"})}, Tools: []llm.ToolSpec{{Builtin: llm.BuiltinWebSearch}, reminder}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(rec.only(t).Payload.(map[string]any)["tools"])
+	if !strings.HasPrefix(string(data), `[{"type":"google_search"},{`) || !strings.Contains(string(data), `"type":"function"`) {
+		t.Fatalf("recorded tools = %s", data)
+	}
+}

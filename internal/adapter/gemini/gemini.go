@@ -151,7 +151,7 @@ func (p *Provider) Generate(ctx context.Context, req llm.Request, partial func(o
 	if errors.As(err, &blocked) {
 		resp.Finish, resp.Reason, err = llm.FinishBlocked, blocked.reason, nil
 	}
-	p.record(ctx, req, input, c, resp, err)
+	p.record(ctx, req, input, c, resp, tools, err)
 	if err != nil {
 		return llm.Response{}, err
 	}
@@ -247,6 +247,9 @@ func convert(from, to any) error {
 // web search is Google Search.
 var builtins = map[string]string{llm.BuiltinWebSearch: "google_search", llm.BuiltinURLContext: "url_context", llm.BuiltinCodeExecution: "code_execution"}
 
+// RunsBuiltin reports whether Gemini runs the built-in tool itself.
+func (p *Provider) RunsBuiltin(name string) bool { return builtins[name] != "" }
+
 // toolList declares the request's tools on the wire.
 func toolList(specs []llm.ToolSpec) ([]map[string]any, error) {
 	var tools []map[string]any
@@ -276,11 +279,11 @@ const (
 )
 
 // record writes the call's one event log record.
-func (p *Provider) record(ctx context.Context, req llm.Request, input []json.RawMessage, c *call, resp llm.Response, err error) {
+func (p *Provider) record(ctx context.Context, req llm.Request, input []json.RawMessage, c *call, resp llm.Response, tools any, err error) {
 	work, _ := otogi.WorkFrom(ctx)
 	payload := map[string]any{
 		"module": work.Module, "origin": work.Origin, "model": req.Model,
-		"system": req.System, "thinking": req.Thinking, "max_output": req.MaxOutput, "temperature": req.Temperature, "tools": req.Tools,
+		"system": req.System, "thinking": req.Thinking, "max_output": req.MaxOutput, "temperature": req.Temperature, "tools": tools,
 		"input":  digestMedia(input),
 		"output": digestMedia(c.stepList()),
 		"reply":  resp.Markdown, "finish": resp.Finish, "reason": resp.Reason, "usage": resp.Usage,
