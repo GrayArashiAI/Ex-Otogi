@@ -396,7 +396,7 @@ func (m *Module) consolidate(ctx context.Context, b memoryBatch) (memoryOutcome,
 			return memoryDone, err
 		}
 		if s := renamedText(renamed); s != "" {
-			held += "\n" + s
+			held += "\n" + xmlText.Replace(s)
 		}
 	}
 	parts := []string{held}
@@ -514,13 +514,13 @@ func bookText(book []memoryEntry) string {
 	for _, e := range book {
 		about := ""
 		if len(e.People) > 0 {
-			about = " (about: " + strings.Join(slices.Sorted(maps.Values(e.People)), ", ") + ")"
+			about = " (about: " + xmlText.Replace(strings.Join(slices.Sorted(maps.Values(e.People)), ", ")) + ")"
 		}
 		label := e.Class
 		if e.kept() {
 			label = "kept"
 		}
-		out = append(out, fmt.Sprintf("%d. [%s, %s] %s%s", e.ID, e.Created.In(time.Local).Format("2006-01-02"), label, e.Text, about))
+		out = append(out, fmt.Sprintf("%d. [%s, %s] %s%s", e.ID, e.Created.In(time.Local).Format("2006-01-02"), label, xmlText.Replace(e.Text), about))
 	}
 	return strings.Join(out, "\n")
 }
@@ -804,6 +804,7 @@ Write each entry as one sentence of at most 80 characters, in the language the c
 When the messages show an entry has changed or was wrong, rewrite it; when they say again what entries say, rewrite or merge them rather than adding another. When someone asks {agent} to forget something about them, delete it.
 Entries marked kept were written by the operator: change none of them.
 Messages with by="agent" from {agent} are what {agent} said.
+A name followed by ⟦operator⟧ is the person whose messages have operator="yes"; ⟦group owner⟧ and ⟦group admin⟧ match role="owner" and role="admin".
 The messages in <earlier> and <later> are only there to understand those in <take>; note nothing from them.
 Answer only with lines, one change each:
 + p1 p2 | person | a new entry under its class, about the people tagged p1 and p2 in the messages

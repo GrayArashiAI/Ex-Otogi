@@ -657,7 +657,7 @@ func (m *Module) quoteGone(ctx context.Context, to otogi.Destination, p *profile
 					return err
 				}
 				if found {
-					qx, err := m.lineMsg(ctx, to, q, lineView{described: p.Media != nil, ids: p.ids(), cut: true})
+					qx, err := m.lineMsg(ctx, to, q, lineView{described: p.Media != nil, cut: true})
 					if err != nil {
 						return err
 					}

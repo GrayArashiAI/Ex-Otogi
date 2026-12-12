@@ -88,9 +88,9 @@ func (m *Module) recallerFor(ctx context.Context, p *profile, to otogi.Destinati
 func (r *recaller) note() string {
 	about := "the chat's running jokes and agreements"
 	if len(r.names) > 0 {
-		about = strings.Join(r.names, ", ") + ", and " + about
+		about = xmlText.Replace(strings.Join(r.names, ", ")) + ", and " + about
 	}
-	return "(Your memory of this chat is not in front of you: you have notes about " + about + ". Look up what you need with " + recallTool + ".)"
+	return "(Your memory of this chat is not in front of you: you have notes about " + about + ". Look up what you need with " + recallTool + "." + markNote(r.names...) + ")"
 }
 
 func (r *recaller) tool() llm.Tool {
@@ -138,14 +138,14 @@ func (r *recaller) recall(ctx context.Context, what string) (string, error) {
 	}
 	entries := make([]string, 0, len(book)+1)
 	for _, e := range book {
-		entries = append(entries, fmt.Sprintf("%d. [%s] %s", e.ID, e.Created.In(time.Local).Format("2006-01-02"), e.Text))
+		entries = append(entries, fmt.Sprintf("%d. [%s] %s", e.ID, e.Created.In(time.Local).Format("2006-01-02"), xmlText.Replace(e.Text)))
 	}
 	// The agent asks by the names people have now; the memory, by those
 	// they had when noted.
 	if s := renamedText(r.renamed); s != "" {
-		entries = append(entries, s)
+		entries = append(entries, xmlText.Replace(s))
 	}
-	content := fmt.Sprintf("What %s wants to recall: %s\n\n%s\n<chat>\n%s\n</chat>\n\n%s\n%s", p.title(), what, recallChatHeader, chat, recallBookHeader, strings.Join(entries, "\n"))
+	content := fmt.Sprintf("What %s wants to recall: %s\n\n%s\n<chat>\n%s\n</chat>\n\n%s\n%s", p.title(), xmlText.Replace(what), recallChatHeader, chat, recallBookHeader, strings.Join(entries, "\n"))
 	// Only the request is bounded: what follows is the database, and the
 	// record is kept however long it took.
 	gen, cancel := context.WithTimeout(ctx, recallTimeout)
@@ -220,9 +220,10 @@ func parseRecall(answer string) (ids []int64, none bool) {
 func (m *Module) remembered(ctx context.Context, to otogi.Destination, header string, entries []memoryEntry) (string, error) {
 	lines := make([]string, 0, len(entries))
 	for _, e := range entries {
-		// The memory is the model's words on what people wrote, which may
-		// carry the operator mark: only names the bot gives may show it.
-		lines = append(lines, fmt.Sprintf("- [%s] %s", e.Created.In(time.Local).Format("2006-01-02"), withoutOperatorMark(e.Text)))
+		// The memory is the model's words on what people wrote: it is
+		// escaped, and carries no operator mark, which only the names the
+		// bot gives may show.
+		lines = append(lines, fmt.Sprintf("- [%s] %s", e.Created.In(time.Local).Format("2006-01-02"), xmlText.Replace(withoutOperatorMark(e.Text))))
 	}
 	_, renamed, err := m.namesNow(ctx, to, entries)
 	if err != nil {
@@ -230,7 +231,7 @@ func (m *Module) remembered(ctx context.Context, to otogi.Destination, header st
 	}
 	text := header + "\n" + strings.Join(lines, "\n")
 	if s := renamedText(renamed); s != "" {
-		text += "\n" + s
+		text += "\n" + xmlText.Replace(s) + markNote(renamed...)
 	}
 	return text, nil
 }
@@ -244,12 +245,28 @@ func renamedText(renamed []string) string {
 	return "Names noted then that differ now: " + strings.Join(renamed, "; ") + "."
 }
 
+// markNote explains the mark of any of names that carries one, for a turn
+// that shows them outside a <msg>, whose attributes are the other
+// explanation; "" when none does.
+func markNote(names ...string) string {
+	for _, n := range names {
+		if strings.Contains(n, "⟦") {
+			return " " + marksExplained
+		}
+	}
+	return ""
+}
+
+// marksExplained is what a name's mark means, for the prompts and turns that
+// show names outside a <msg>.
+const marksExplained = `A name followed by ⟦operator⟧ is the person whose messages have operator="yes"; ⟦group owner⟧ and ⟦group admin⟧ match role="owner" and role="admin".`
+
 // namesNow is whom entries are about, as they are called now, and, for
 // those whose name now differs from the one noted, "noted is now name":
 // their name in the people list, or the one they last sent a message there
 // under; with neither, the name noted last. Names are without the group's
-// marks, which the prompt explains only for turns that show them, and with
-// the operator mark only for an operator now.
+// marks, and with the operator mark for an operator now; a turn showing
+// such a name explains the mark (markNote).
 func (m *Module) namesNow(ctx context.Context, to otogi.Destination, entries []memoryEntry) (names, renamed []string, err error) {
 	current, was, err := m.peopleNow(ctx, to, entries)
 	if err != nil {
@@ -328,4 +345,5 @@ func (m *Module) peopleNow(ctx context.Context, to otogi.Destination, entries []
 // recallRules is the system prompt of a recall request; {agent} is the
 // agent.
 const recallRules = `You are the memory {agent}, a chatbot, keeps of one chat. {agent} is replying there and wants to recall something. Pick the entries of its memory that help with what it wants to recall, given the recent chat: at most 5, each as its number alone on a line. An entry only about the same person, and not about what it wants to recall, does not help.
+A name followed by ⟦operator⟧ is the person whose messages have operator="yes"; ⟦group owner⟧ and ⟦group admin⟧ match role="owner" and role="admin".
 With none that helps, answer only: none`
