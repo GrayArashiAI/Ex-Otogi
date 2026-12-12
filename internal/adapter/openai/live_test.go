@@ -37,7 +37,10 @@ func liveProvider(t *testing.T) (*Provider, *recorder, string) {
 		model = "deepseek-flash"
 	}
 	rec := &recorder{}
-	p, err := New(Config{Name: "deepseek", BaseURL: base, APIKey: key, Recorder: rec, Logger: quiet})
+	p, err := New(Config{
+		Name: "deepseek", BaseURL: base, APIKey: key, Recorder: rec, Logger: quiet,
+		ServerTools: []string{llm.BuiltinWebSearch, llm.BuiltinURLContext},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
