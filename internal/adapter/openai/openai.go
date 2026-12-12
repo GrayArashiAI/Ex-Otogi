@@ -80,9 +80,10 @@ func New(cfg Config) (*Provider, error) {
 	}
 	server := map[string]bool{}
 	for _, name := range cfg.ServerTools {
-		if builtins[name] != "" { // only those the wire has a type for
-			server[name] = true
+		if builtins[name] == "" {
+			return nil, fmt.Errorf("openai %s: server tool %q has no wire type: %w", cfg.Name, name, otogi.ErrInvalid)
 		}
+		server[name] = true
 	}
 	return &Provider{
 		name: cfg.Name, endpoint: strings.TrimSuffix(cfg.BaseURL, "/") + "/chat/completions", key: cfg.APIKey, server: server,

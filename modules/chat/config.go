@@ -184,7 +184,7 @@ const defaultExamineTimeout = time.Minute
 // SearchConfig has other models answer an agent's web_search and
 // url_context.
 type SearchConfig struct {
-	Steps   []SearchStep   `json:"steps" minItems:"1" ordered:"true" doc:"The models that search and read pages, tried in order: when one fails, is blocked, or answers nothing, the next is tried. Saving is refused unless each runs web_search, and url_context for read_page: Gemini models run both."`
+	Steps   []SearchStep   `json:"steps" minItems:"1" ordered:"true" doc:"The models that search and read pages, tried in order: when one fails, is blocked, or answers nothing, the next is tried. Saving is refused unless each runs those of web_search and url_context the agent lists: Gemini models run both."`
 	Timeout otogi.Duration `json:"timeout,omitempty" default:"1m" doc:"The longest one search or reading may take, every step tried included; past it, the agent is told it failed."`
 }
 
@@ -216,7 +216,7 @@ type JudgeConfig struct {
 	Chime      *ChimeConfig      `json:"chime,omitempty" doc:"Speak up unasked: in a group where the agent is not in the conversation, a message it would like to add to is answered once the chat pauses, or once the chat has moved on by chime.within. Needs wait."`
 	Stale      *StaleConfig      `json:"stale,omitempty" doc:"In groups, before a reply's first message goes out, when someone else spoke after the agent started it: ask whether whoever asked took the question back, or someone else already answered it, and if so do not send it. The agent then does not stream in groups, so nothing shows before the check."`
 	Pace       *PaceConfig       `json:"pace,omitempty" doc:"How much the agent may follow up and speak up unasked against how much the others talk. Without this block, its defaults."`
-	Addressees *AddresseesConfig `json:"addressees,omitempty" doc:"Judge whom each group message the wake judgment asks about talks to, among the members who spoke last and those it quotes or mentions, and show it in the chat lines of the agent's replies, as a name after →. A message it judges to talk to another member and not to the agent is no follow-up (judge.follow). Needs wake: the agent's own answer is the wake judgment."`
+	Addressees *AddresseesConfig `json:"addressees,omitempty" doc:"Judge whom each group message the wake judgment asks about talks to, among the members who spoke last and those it quotes or mentions, and show it in the to attribute of the chat lines of the agent's replies. A message it judges to talk to another member and not to the agent is no follow-up (judge.follow). Needs wake: the agent's own answer is the wake judgment."`
 }
 
 // AddresseesConfig configures judging whom group messages talk to.
@@ -676,7 +676,7 @@ func (c *Config) profiles(providers func(string) (llm.Provider, error)) ([]*prof
 				case t.Builtin == llm.BuiltinCodeExecution:
 					refuse(".tools", fmt.Errorf("%s: provider %q does not run it", t.Builtin, pc.Provider))
 				default:
-					refuse(".tools", fmt.Errorf("%s: provider %q does not run it; set search to have other models answer it", t.Builtin, pc.Provider))
+					refuse(".tools", fmt.Errorf("%s: provider %q does not run it; list it in the provider's server_tools if the service runs it, or set search to have other models answer it", t.Builtin, pc.Provider))
 				}
 			}
 		}
