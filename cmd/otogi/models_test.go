@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/TundraWork/Ex-Otogi/pkg/llm"
 	_ "modernc.org/sqlite" // database/sql driver "sqlite"
 )
 
@@ -96,5 +98,23 @@ func TestJevSettingsStillServe(t *testing.T) {
 	// provider, so it has no problem to show.
 	if _, body := do("GET", "/api/modules", "", "", 200); !strings.Contains(body, `{"id":"decision","enabled":true,"running":false,"revision":1,"allowlists":[]`) {
 		t.Fatalf("modules: %s", body)
+	}
+}
+
+// An OpenAI-compatible provider runs the built-ins its settings list as
+// server_tools, and no others.
+func TestOpenAIServerToolsAreBuilt(t *testing.T) {
+	t.Parallel()
+	c := modelsSettings{OpenAI: map[string]openAISettings{"ds": {BaseURL: "https://deepseek.test", APIKey: "${KEY}", ServerTools: []string{"web_search"}}}}
+	built, err := buildProviders(c, func(string) (string, bool) { return "k", true }, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := built.llm["ds"].(llm.BuiltinRunner)
+	if !ok {
+		t.Fatalf("provider %T does not report the built-ins it runs", built.llm["ds"])
+	}
+	if !p.RunsBuiltin("web_search") || p.RunsBuiltin("url_context") {
+		t.Errorf("web_search runs %v, url_context %v; want true, false", p.RunsBuiltin("web_search"), p.RunsBuiltin("url_context"))
 	}
 }

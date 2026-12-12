@@ -449,6 +449,15 @@ func TestUnsupportedBuiltinRecorded(t *testing.T) {
 	}
 }
 
+// A server tool the adapter has no wire type for is refused when the
+// provider is built, not dropped.
+func TestNewRefusesUnknownServerTool(t *testing.T) {
+	_, err := New(Config{Name: "deepseek", BaseURL: "https://deepseek.test", APIKey: "key", ServerTools: []string{llm.BuiltinCodeExecution}})
+	if !errors.Is(err, otogi.ErrInvalid) || !strings.Contains(err.Error(), "code_execution") {
+		t.Fatalf("err = %v, want ErrInvalid naming code_execution", err)
+	}
+}
+
 func TestRunsBuiltin(t *testing.T) {
 	for _, tc := range []struct {
 		serverTools []string

@@ -95,7 +95,9 @@ type replyResult struct {
 //	  OTOGI_CHAT_REPLIES_THINKING=low OTOGI_CHAT_REPLIES_OUT=out.jsonl go test -run ReplayReplies -v -timeout 2h ./modules/chat
 //
 // OTOGI_CHAT_REPLIES_KIND is gemini (default) or openai, with
-// OTOGI_CHAT_REPLIES_BASE_URL for an OpenAI-compatible service;
+// OTOGI_CHAT_REPLIES_BASE_URL for an OpenAI-compatible service, and
+// OTOGI_CHAT_REPLIES_SERVER_TOOLS, comma-separated, for the built-ins it
+// runs itself (web_search, url_context), none when empty;
 // OTOGI_CHAT_REPLIES_ONLY, comma-separated scene IDs to replay;
 // OTOGI_CHAT_REPLIES_REALTIME=1 replays on the real clock instead, one scene
 // at a time, to compare.
@@ -198,11 +200,15 @@ func replayProvider(t *testing.T, key string, rec otogi.Recorder) llm.Provider {
 		p   llm.Provider
 		err error
 	)
+	var serverTools []string
+	if v := os.Getenv("OTOGI_CHAT_REPLIES_SERVER_TOOLS"); v != "" {
+		serverTools = strings.Split(v, ",")
+	}
 	switch kind := cmp.Or(os.Getenv("OTOGI_CHAT_REPLIES_KIND"), "gemini"); kind {
 	case "gemini":
 		p, err = gemini.New(gemini.Config{Name: "replay", APIKey: key, BaseURL: os.Getenv("OTOGI_CHAT_REPLIES_BASE_URL"), Recorder: rec, Logger: log})
 	case "openai":
-		p, err = openai.New(openai.Config{Name: "replay", BaseURL: os.Getenv("OTOGI_CHAT_REPLIES_BASE_URL"), APIKey: key, Recorder: rec, Logger: log})
+		p, err = openai.New(openai.Config{Name: "replay", BaseURL: os.Getenv("OTOGI_CHAT_REPLIES_BASE_URL"), APIKey: key, ServerTools: serverTools, Recorder: rec, Logger: log})
 	default:
 		t.Fatalf("OTOGI_CHAT_REPLIES_KIND %q: want gemini or openai", kind)
 	}

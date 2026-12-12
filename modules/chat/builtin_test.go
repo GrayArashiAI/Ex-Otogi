@@ -32,7 +32,7 @@ func TestBuiltinsMustBeRun(t *testing.T) {
 		path     string // the refusal's path; empty for none
 		reason   string
 	}{
-		{name: "provider runs none", provider: none, tools: []string{"web_search"}, path: "profiles[0].tools", reason: "does not run it; set search"},
+		{name: "provider runs none", provider: none, tools: []string{"web_search"}, path: "profiles[0].tools", reason: "does not run it; list it in the provider's server_tools if the service runs it, or set search to have other models answer it"},
 		{name: "provider runs it", provider: all, tools: []string{"web_search"}},
 		{name: "search answers it", provider: none, step: all, tools: []string{"web_search"}, search: true},
 		{name: "step runs none", provider: none, step: none, tools: []string{"web_search"}, search: true, path: "profiles[0].search.steps[0].provider", reason: "does not run web_search"},
