@@ -159,6 +159,9 @@ func (m *Module) mediaXML(ctx context.Context, from otogi.Destination, media []o
 // as clip cuts it, to limit.
 func mediaElement(md otogi.Media, d *mediasvc.Description, limit int, ids bool, note string) string {
 	name, _, _ := strings.Cut(mediaWord(md), " ")
+	if d != nil && d.Sticker != 0 {
+		name = "sticker"
+	}
 	var attrs, body strings.Builder
 	attr := func(k, v string) { attrs.WriteString(" " + k + `="` + xmlAttr.Replace(v) + `"`) }
 	child := func(tag, text string) {
@@ -170,6 +173,9 @@ func mediaElement(md otogi.Media, d *mediasvc.Description, limit int, ids bool, 
 	case d != nil && d.Sticker != 0:
 		attr("number", strconv.Itoa(d.Sticker))
 		body.WriteString(xmlText.Replace(d.Summary))
+		if d.Text != "" {
+			child("text", d.Text)
+		}
 	case d != nil:
 		if ids && d.ID != "" {
 			attr("id", d.ID)

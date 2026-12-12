@@ -162,6 +162,26 @@ func (c *chatXML) number() {
 	}
 }
 
+// showQuoted gives a message that a message to answer replies to, when the
+// request shows it and so leaves its quote out, the quote's body: the media
+// it holds as they are, not as text. The quote's text is the message's own.
+func (c *chatXML) showQuoted() {
+	for _, from := range [][]xmlMsg{c.before, c.answer, c.after} {
+		for _, x := range from {
+			if x.quote == nil || x.replyTo == 0 {
+				continue
+			}
+			for _, list := range [][]xmlMsg{c.before, c.answer, c.after} {
+				for i := range list {
+					if list[i].id == x.replyTo && !list[i].answer {
+						list[i].body = x.quote.body
+					}
+				}
+			}
+		}
+	}
+}
+
 // render writes <chat>, <after> and <answer>, leaving out empty ones;
 // answer="yes" marks the messages to answer when <answer> holds others too.
 func (c chatXML) render(now time.Time) otogi.Message {

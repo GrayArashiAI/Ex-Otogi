@@ -101,7 +101,10 @@ func (m *Module) respond(ctx context.Context, inv otogi.Invocation, a ask, until
 		named = append(inRecent, named...)
 	}
 	chat.number()
-	if err := m.quoteGone(ctx, e.Destination(), p, &chat); err != nil {
+	if p.Media == nil || !p.Media.AsText {
+		chat.showQuoted()
+	}
+	if err := m.quoteGone(ctx, e.Destination(), p, &chat, &named); err != nil {
 		return "", err
 	}
 	// In a group, the reply may @ whom the request shows: who sent the
@@ -600,8 +603,9 @@ func (m *Module) lineMsg(ctx context.Context, to otogi.Destination, l line, v li
 
 // quoteGone gives each message of the chat that replies to one the request
 // does not show, and the transcript keeps, that one as its quote, cut as a
-// judgment cuts it. The messages to answer have theirs whole, or none.
-func (m *Module) quoteGone(ctx context.Context, to otogi.Destination, p *profile, c *chatXML) error {
+// judgment cuts it, and adds their senders to named. The messages to answer
+// have theirs whole, or none.
+func (m *Module) quoteGone(ctx context.Context, to otogi.Destination, p *profile, c *chatXML, named *[]sender) error {
 	for _, list := range [][]xmlMsg{c.before, c.answer, c.after} {
 		for i, x := range list {
 			if x.answer || x.replied == "" || x.replyTo != 0 {
@@ -619,6 +623,9 @@ func (m *Module) quoteGone(ctx context.Context, to otogi.Destination, p *profile
 				return err
 			}
 			list[i].quote = &qx
+			if !q.Outgoing {
+				*named = append(*named, sender{q.ActorID, q.ActorName, q.ActorRole})
+			}
 		}
 	}
 	return nil

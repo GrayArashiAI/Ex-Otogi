@@ -39,8 +39,9 @@ type noter struct {
 	msgs []otogi.Event
 }
 
-// asker is a sender of the messages a reply answers: as the reply's turn
-// names them, and as an entry's text does, without the operator mark.
+// asker is a sender of the messages a reply answers: name is the name with the
+// mark of the operator, group owner or admin the request shows them by, which
+// tells apart senders of the same name; plain is as an entry's text names them.
 type asker struct {
 	id, name, plain string
 }
@@ -79,7 +80,7 @@ func (n *noter) tool() llm.Tool {
 	askers := n.askers()
 	if who := askerNames(askers); len(who) > 1 {
 		byName, _ := json.Marshal(who)
-		props += `,"asked_by":{"type":"string","enum":` + string(byName) + `,"description":"which of them asked you to note it"}`
+		props += `,"asked_by":{"type":"string","enum":` + string(byName) + `,"description":"which of them asked you to note it: a name followed by ⟦operator⟧ sent a message with operator=\"yes\", one followed by ⟦group owner⟧ or ⟦group admin⟧ a message with role=\"owner\" or role=\"admin\""}`
 		required += `,"asked_by"`
 	}
 	return llm.NewTool(llm.Function{
