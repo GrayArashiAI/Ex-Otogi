@@ -323,7 +323,7 @@ func TestKeywordStartsAThreadAndRepliesContinueIt(t *testing.T) {
 	if !strings.HasPrefix(first.System, "Be kind.") || !strings.Contains(first.System, "You are otogi, talking in a group chat called Friends on telegram") {
 		t.Errorf("system %q", first.System)
 	}
-	if len(first.Turns) != 1 || lastUserText(first) != "Alice: otogi, hi" {
+	if len(first.Turns) != 1 || lastUserText(first) != lone(1, "Alice", "otogi, hi") {
 		t.Fatalf("turns %+v", first.Turns)
 	}
 	s := h.streams[0]
@@ -333,7 +333,7 @@ func TestKeywordStartsAThreadAndRepliesContinueIt(t *testing.T) {
 
 	h.mustHandle(h.message("Bob", "and you?", replyingTo("agent-1")))
 	second := p.requests[1]
-	if len(second.Turns) != 3 || second.Turns[0].Content.PlainText() != "Alice: otogi, hi" || second.Turns[1].Role != llm.RoleModel || lastUserText(second) != "Bob: and you?" {
+	if len(second.Turns) != 3 || second.Turns[0].Content.PlainText() != kept(1, "Alice", "otogi, hi") || second.Turns[1].Role != llm.RoleModel || lastUserText(second) != lone(2, "Bob", "and you?") {
 		t.Fatalf("second turns %+v", second.Turns)
 	}
 	if r := h.host.records[len(h.host.records)-1]; r.Kind != "chat.reply" || r.Payload.(map[string]any)["trigger"] != "reply" {
@@ -349,7 +349,7 @@ func TestBranchingAndAnotherAgentsKeyword(t *testing.T) {
 	h.mustHandle(h.message("Alice", "alpha one"))                  // agent-1
 	h.mustHandle(h.message("Alice", "two", replyingTo("agent-1"))) // agent-2
 	h.mustHandle(h.message("Alice", "again", replyingTo("agent-1")))
-	if got := h.llm["a"].requests[2]; len(got.Turns) != 3 || !strings.HasSuffix(lastUserText(got), "Alice: again") || got.Turns[0].Content.PlainText() != "Alice: alpha one" {
+	if got := h.llm["a"].requests[2]; len(got.Turns) != 3 || !strings.Contains(lastUserText(got), `from="Alice">again</msg>`) || got.Turns[0].Content.PlainText() != kept(1, "Alice", "alpha one") {
 		t.Fatalf("branch from agent-1: %+v", got.Turns)
 	}
 	h.mustHandle(h.message("Alice", "beta what did alpha say?", replyingTo("agent-2")))
@@ -382,24 +382,22 @@ func TestWhatDoesNotTrigger(t *testing.T) {
 }
 
 func TestContextIsTheRecentChat(t *testing.T) {
-	h := newHarness(t)
-	h.mustHandle(h.message("Bob", "the **meeting** moved to 3pm"))
-	h.mustHandle(h.message("Me", "thanks", func(e *otogi.Event) { e.Direction = otogi.DirectionOutgoing }))
+	h := newHarness(t, ProfileConfig{Name: "otogi", Label: "Otogi", Keywords: []string{"otogi"}, Provider: "otogi", Model: "m", Context: ptr(2)})
 	photo := otogi.Part{ID: "p", Kind: otogi.PartMedia, Media: &otogi.Media{Role: otogi.MediaImage, Source: otogi.MediaSource{Kind: otogi.MediaSourceOpaque, Locator: otogi.ProviderLocator{Data: []byte("photo")}}}}
 	h.mustHandle(h.message("Bob", "", func(e *otogi.Event) {
 		e.Message = otogi.Message{Roots: []otogi.PartID{"p"}, Parts: []otogi.Part{photo}}
 	}))
-	h.mustHandle(h.message("Alice", "otogi, when is the meeting? and what is this?", replyingTo("m3")))
+	h.mustHandle(h.message("Bob", "the **meeting** moved to 3pm"))
+	h.mustHandle(h.message("Me", "thanks", func(e *otogi.Event) { e.Direction = otogi.DirectionOutgoing }))
+	h.mustHandle(h.message("Alice", "otogi, when is the meeting? and what is this?", replyingTo("m1")))
 
 	req := h.llm["otogi"].requests[0]
 	text := lastUserText(req)
-	at := func(minute int) string {
-		return time.Date(2026, 10, 31, 12, minute, 0, 0, time.UTC).In(time.Local).Format("15:04")
-	}
 	for _, want := range []string{
-		"Recent messages in this chat, oldest first, for context:\n[" + at(1) + "] Bob: the **meeting** moved to 3pm\n[" + at(2) + "] Me (this account): thanks\n[" + at(3) + "] Bob: [photo]",
-		"The message to answer:\n\nReplying to Bob:\n",
-		"Alice: otogi, when is the meeting?",
+		"<chat>\n" +
+			`<msg id="1" time="` + at(2) + `" from="Bob">the **meeting** moved to 3pm</msg>` + "\n" +
+			`<msg id="2" time="` + at(3) + `" from="Me" by="bot">thanks</msg>` + "\n</chat>",
+		`<msg id="3" time="` + at(4) + `" from="Alice"><quote time="` + at(1) + `" from="Bob"><photo></photo></quote>otogi, when is the meeting?`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("request lacks %q:\n%s", want, text)
@@ -574,7 +572,7 @@ func TestBotsDoNotTrigger(t *testing.T) {
 		t.Fatalf("a bot triggered %d requests", n)
 	}
 	h.mustHandle(h.message("Alice", "otogi, what did Sarasa post?"))
-	if text := lastUserText(h.llm["otogi"].requests[0]); !strings.Contains(text, "Sarasa: otogi, x.com/a/status/1") {
+	if text := lastUserText(h.llm["otogi"].requests[0]); !strings.Contains(text, `from="Sarasa">otogi, x.com/a/status/1</msg>`) {
 		t.Fatalf("the bot's message is not in the context:\n%s", text)
 	}
 }
@@ -590,7 +588,7 @@ func TestPrivateChatsAndDeletedMessages(t *testing.T) {
 	h.mustHandle(otogi.Event{Platform: "telegram", Account: "main", Action: otogi.ActionMessageDeleted, Direction: otogi.DirectionSystem, SourceID: secret.SourceID})
 	h.mustHandle(h.message("Alice", "otogi, what did I say?", private))
 	text := lastUserText(h.llm["p"].requests[0])
-	if text != "otogi, what did I say?" {
+	if text != lone(2, "Alice", "otogi, what did I say?") {
 		t.Fatalf("request %q", text)
 	}
 }
@@ -737,7 +735,7 @@ func TestMentionTrigger(t *testing.T) {
 		e.Message.Parts[0].Annotations = []otogi.Annotation{{Offset: 0, Length: 6, Kind: otogi.AnnotationMention, Target: "user:B1"}}
 	}
 	h.mustHandle(h.message("Alice", "@Luna  draw a cat", mentioned))
-	if len(p.requests) != 1 || lastUserText(p.requests[0]) != "Alice: draw a cat" {
+	if len(p.requests) != 1 || lastUserText(p.requests[0]) != lone(1, "Alice", "draw a cat") {
 		t.Fatalf("requests %+v", p.requests)
 	}
 	if r := h.host.records[len(h.host.records)-1]; r.Payload.(map[string]any)["trigger"] != "mention" {

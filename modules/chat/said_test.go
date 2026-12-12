@@ -34,7 +34,7 @@ func TestAgentLinesReadAsTheirAgent(t *testing.T) {
 	h.mustHandle(h.message("Carol", "otogi is that so?", replyingTo(string(solSaid.ref.SourceEvent))))
 	req := h.llm["otogi"].requests[1]
 	got := lastUserText(req)
-	for _, want := range []string{"Otogi (this account): hello", "Sol (this account): sun's out", "Me (this account): a card", "Replying to Sol (this account):\nsun's out"} {
+	for _, want := range []string{`from="Otogi" by="agent" reply_to="1">hello`, `from="Sol" by="agent" reply_to="3">sun's out`, `from="Me" by="bot">a card`, `from="Carol" reply_to="4">otogi is that so?`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("no %q in %q", want, got)
 		}
@@ -42,7 +42,7 @@ func TestAgentLinesReadAsTheirAgent(t *testing.T) {
 	if strings.Contains(got, "**") {
 		t.Fatalf("a label in %q", got)
 	}
-	if !strings.Contains(req.System, "those from Otogi (this account) are yours") {
+	if !strings.Contains(req.System, "those from Otogi are yours") {
 		t.Fatalf("system %q", req.System)
 	}
 }
@@ -58,7 +58,7 @@ func TestAgentLineOfMediaOnly(t *testing.T) {
 	said.final, _ = present(h.m.byName["otogi"], call, otogi.Message{Roots: []otogi.PartID{"cat"}, Parts: []otogi.Part{photo("cat")}}, true, nil)
 	h.echo(said)
 	h.mustHandle(h.message("Bob", "otogi nice"))
-	if got := lastUserText(h.llm["otogi"].requests[1]); !strings.Contains(got, "Otogi (this account): [photo]") || strings.Contains(got, "**") {
+	if got := lastUserText(h.llm["otogi"].requests[1]); !strings.Contains(got, `from="Otogi" by="agent" reply_to="1"><photo/>`) || strings.Contains(got, "**") {
 		t.Fatalf("recent messages %q", got)
 	}
 }
@@ -120,7 +120,7 @@ func TestAgentLinesInABatch(t *testing.T) {
 		t.Fatalf("%d replies, want 1", n)
 	}
 	got := lastUserText(h.llm["luna"].requests[0])
-	if !strings.Contains(got, "Answer: Alice: luna tell me about / Alice: luna the weather") || !strings.Contains(got, "Sol (this account): sun's out") || strings.Contains(got, "**") {
+	if !strings.Contains(got, `from="Alice" answer="yes">luna tell me about</msg>`) || !strings.Contains(got, `from="Alice" answer="yes">luna the weather</msg>`) || !strings.Contains(got, `from="Sol" by="agent" reply_to="2">sun's out</msg>`) || strings.Contains(got, "**") {
 		t.Fatalf("user turn %q", got)
 	}
 }
@@ -135,7 +135,7 @@ func TestOwnFormat(t *testing.T) {
 		h.m.operators = func() []string { return []string{"telegram:user:Boss"} }
 		h.mustHandle(h.message("Alice", "otogi hi"))
 		req := h.llm["otogi"].requests[0]
-		if req.Plain != plain || strings.Contains(req.System, "Markdown") || strings.Contains(req.System, "plain text") || !strings.Contains(req.System, "of this bot. A name followed by") {
+		if req.Plain != plain || strings.Contains(req.System, "Markdown") || strings.Contains(req.System, "plain text") || !strings.Contains(req.System, mentionRule+" `operator=") {
 			t.Fatalf("plain_text %v: plain %v, system %q", plain, req.Plain, req.System)
 		}
 	}
@@ -168,7 +168,7 @@ func TestPlainTextAgent(t *testing.T) {
 	}
 	h.echo(said)
 	h.mustHandle(h.message("Bob", "otogi and then?"))
-	if got := lastUserText(h.llm["otogi"].requests[1]); !strings.Contains(got, "Otogi (this account): (*/ω＼*) hi") || strings.Contains(got, "Otogi\n") {
+	if got := lastUserText(h.llm["otogi"].requests[1]); !strings.Contains(got, `from="Otogi" by="agent" reply_to="1">(*/ω＼*) hi`) || strings.Contains(got, "Otogi\n") {
 		t.Fatalf("the recent chat reads %q", got)
 	}
 }

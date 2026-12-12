@@ -42,6 +42,14 @@ func roleMark(role string) string {
 	return ""
 }
 
+// xmlRole is a sender's standing as the role attribute writes it, "" for none.
+func xmlRole(role string) string {
+	if roleMark(role) == "" {
+		return ""
+	}
+	return role
+}
+
 // groupMarks takes the marks of a group's owner and admins out of a name.
 var groupMarks = strings.NewReplacer(" "+ownerMark, "", " "+adminMark, "")
 
@@ -106,11 +114,11 @@ func (m *Module) factor(platform otogi.PlatformID, actor string) float64 {
 	return 1
 }
 
-// aboutPeople is the notes of the people named, in the order they are
-// named and each once, for the model to know who they are; "" when none of
-// them has one.
-func (m *Module) aboutPeople(platform otogi.PlatformID, named []sender) string {
-	var lines []string
+// aboutPeople is the notes of the people named, as <people>, in the order
+// they are named and each once, for the model to know who they are; "" when
+// none of them has one. roles is whether any of them shows a role.
+func (m *Module) aboutPeople(platform otogi.PlatformID, named []sender) (text string, roles bool) {
+	var b strings.Builder
 	seen := map[string]bool{}
 	for _, s := range named {
 		if seen[s.id] {
@@ -118,11 +126,19 @@ func (m *Module) aboutPeople(platform otogi.PlatformID, named []sender) string {
 		}
 		seen[s.id] = true
 		if p, ok := m.known(platform, s.id); ok && p.note != "" {
-			lines = append(lines, "- "+m.nameOf(platform, s.id, s.shown, s.role)+": "+p.note)
+			b.WriteString(`<person name="` + xmlAttr.Replace(m.plainName(platform, s.id, s.shown)) + `"`)
+			if m.isOperator(platform, s.id) {
+				b.WriteString(` operator="yes"`)
+			}
+			if role := xmlRole(s.role); role != "" {
+				b.WriteString(` role="` + role + `"`)
+				roles = true
+			}
+			b.WriteString(">" + xmlText.Replace(p.note) + "</person>\n")
 		}
 	}
-	if len(lines) == 0 {
-		return ""
+	if b.Len() == 0 {
+		return "", false
 	}
-	return "About people here:\n" + strings.Join(lines, "\n")
+	return "<people>\n" + b.String() + "</people>", roles
 }

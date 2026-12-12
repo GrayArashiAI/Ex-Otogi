@@ -126,7 +126,7 @@ func TestStickerFollowsTheReply(t *testing.T) {
 	h.mustHandle(echoed(h, "agent-2", "[image]"))
 	p.responses = []llm.Response{answer("A dog.")}
 	h.mustHandle(h.message("Bob", "otogi what was that?"))
-	if got := lastUserText(p.requests[1]); !strings.Contains(got, "Otogi (this account): [sticker: a dog]") || strings.Contains(got, "[image]") {
+	if got := lastUserText(p.requests[1]); !strings.Contains(got, `from="Otogi" by="agent"><sticker>a dog</sticker>`) || strings.Contains(got, "[image]") {
 		t.Fatalf("recent messages %q", got)
 	}
 

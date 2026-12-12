@@ -97,7 +97,7 @@ func TestAddresseesAsked(t *testing.T) {
 		t.Fatalf("kept %+v, want %+v", got, want)
 	}
 	reply := h.llm["luna"].requests[len(h.llm["luna"].requests)-1]
-	if text := lastUserText(reply); !strings.Contains(text, "Bob → Dave, luna, Alice, Erin: @Carol @Erin @Frank @Bob what about it") {
+	if text := lastUserText(reply); !strings.Contains(text, `from="Bob" to="Dave, luna, Alice, Erin" reply_to="1">@Carol @Erin @Frank @Bob what about it`) {
 		t.Errorf("turn %q", text)
 	}
 	if !strings.Contains(reply.System, aboutAddressees) {
@@ -128,7 +128,7 @@ func TestAddresseesMarked(t *testing.T) {
 		t.Fatal("the agent did not wake")
 	}
 	text := lastUserText(h.llm["luna"].requests[0])
-	if !strings.Contains(text, "Alice → Bob: i am") || strings.Contains(text, "Bob →") {
+	if !strings.Contains(text, `from="Alice" to="Bob">i am`) || strings.Contains(text, `from="Bob" to=`) {
 		t.Errorf("turn %q", text)
 	}
 }
@@ -151,11 +151,11 @@ func TestAddresseesMarkedWithFactor(t *testing.T) {
 	if len(got) != 1 || got[0].Name != "luna" || got[0].P != 0.75 || math.Abs(got[0].Wake-0.72) > 1e-9 {
 		t.Fatalf("kept %+v, want luna at 0.75 with wake 0.72", got)
 	}
-	if len(h.llm["luna"].requests) != 1 || !strings.Contains(lastUserText(h.llm["luna"].requests[0]), "Owner → luna: i am") {
+	if len(h.llm["luna"].requests) != 1 || !strings.Contains(lastUserText(h.llm["luna"].requests[0]), `from="Owner" to="luna">i am`) {
 		t.Fatalf("the message woke %d replies, turn %q", len(h.llm["luna"].requests), lastUserText(h.llm["luna"].requests[0]))
 	}
 	h.mustHandle(h.message("Carol", "so what"))
-	if text := lastUserText(h.llm["luna"].requests[1]); !strings.Contains(text, "Owner → luna: i am") {
+	if text := lastUserText(h.llm["luna"].requests[1]); !strings.Contains(text, `from="Owner" to="luna">i am`) {
 		t.Errorf("chat lines %q", text)
 	}
 }
@@ -250,11 +250,11 @@ func TestAddresseesInBatch(t *testing.T) {
 	if err := h.m.store.address(ctx, between.Destination(), "m2", []addressee{{Name: "Alice", P: 0.9}}); err != nil {
 		t.Fatal(err)
 	}
-	content, _, _, err := h.m.askContent(ctx, invocation{h: h}, ask{p: h.m.byName["luna"], msgs: []otogi.Event{first, last}}, h.now)
+	msgs, _, _, err := h.m.askContent(ctx, invocation{h: h}, ask{p: h.m.byName["luna"], msgs: []otogi.Event{first, last}}, h.now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text := content.PlainText(); !strings.Contains(text, "Bob → Alice: two") {
+	if text := (chatXML{answer: msgs}).render(h.now).PlainText(); !strings.Contains(text, `from="Bob" to="Alice">two`) {
 		t.Errorf("turn %q", text)
 	}
 }

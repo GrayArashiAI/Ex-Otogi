@@ -143,8 +143,8 @@ func TestStickersSentByNameAlone(t *testing.T) {
 	h.mustHandle(h.message("Alice", "", market("otogi ")))
 	text := lastUserText(h.llm["otogi"].requests[0])
 	shown := "冲[sticker, picture not available: 被猪包围]！"
-	if !strings.Contains(text, "Bob: "+shown) {
-		t.Errorf("the recent chat lacks %q:\n%s", "Bob: "+shown, text)
+	if !strings.Contains(text, `from="Bob">`+shown) {
+		t.Errorf("the recent chat lacks %q:\n%s", `from="Bob">`+shown, text)
 	}
 	if !strings.Contains(text, "otogi "+shown) {
 		t.Errorf("the message answered lacks %q:\n%s", "otogi "+shown, text)

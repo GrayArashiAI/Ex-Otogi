@@ -73,11 +73,11 @@ func TestExamineShowsIDs(t *testing.T) {
 	h.mustHandle(h.message("Bob", "sol which one is it?"))
 	req := h.llm["otogi"].requests[0]
 	turn := lastUserText(req)
-	if strings.Count(turn, "[photo #00a0a6: a tank]") != 2 || strings.Count(turn, `<photo id="00a0a6">a tank</photo>`) != 2 || !offers(req, examineTool) {
+	if strings.Count(turn, `<photo id="00a0a6">a tank</photo>`) != 3 || !offers(req, examineTool) {
 		t.Fatalf("otogi's turn %q, tools %+v", turn, req.Tools)
 	}
 	req = h.llm["sol"].requests[0]
-	if turn := lastUserText(req); strings.Contains(turn, "#00a0a6") || !strings.Contains(turn, "[photo: a tank]") || offers(req, examineTool) {
+	if turn := lastUserText(req); strings.Contains(turn, "00a0a6") || strings.Count(turn, "<photo>a tank</photo>") != 3 || offers(req, examineTool) {
 		t.Fatalf("sol's turn %q, tools %+v", turn, req.Tools)
 	}
 }

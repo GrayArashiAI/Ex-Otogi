@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -18,12 +19,11 @@ import (
 func TestAReplySentWhileMessagesWaitedIsSeen(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		asked   []string
-		heading string
-		lead    string
+		asked []string
+		reply int // the id of the agent's reply: after those answered
 	}{
-		{[]string{"luna and how far does 7kg reach"}, "Sent after the message to answer:", "The message to answer:"},
-		{[]string{"luna and how far does 7kg reach", "luna and buried?"}, "Sent after the messages to answer:", "The messages to answer:"},
+		{[]string{"luna and how far does 7kg reach"}, 3},
+		{[]string{"luna and how far does 7kg reach", "luna and buried?"}, 4},
 	} {
 		echoed := make(chan struct{})
 		d := &decider{answer: func(id string, req decision.Request) (float64, bool) {
@@ -80,11 +80,11 @@ func TestAReplySentWhileMessagesWaitedIsSeen(t *testing.T) {
 		}
 		got := lastUserText(h.llm["luna"].requests[1])
 		minute := last.OccurredAt.In(time.Local).Format("15:04")
-		want := c.heading + "\n[" + minute + "] Luna (this account): TM-62M holds 7.5 kg\n\n"
-		if !strings.Contains(got, want) || !strings.Contains(got, "["+minute+"] ") || !strings.HasSuffix(got, "Alice: "+c.asked[len(c.asked)-1]) {
+		want := fmt.Sprintf("<after>\n"+`<msg id="%d" time="%s" from="Luna" by="agent" reply_to="1">TM-62M holds 7.5 kg</msg>`+"\n</after>\n<answer>\n", c.reply, minute)
+		if !strings.Contains(got, want) || !strings.HasSuffix(got, ">"+c.asked[len(c.asked)-1]+"</msg>\n</answer>") {
 			t.Fatalf("%v: user turn %q", c.asked, got)
 		}
-		if i, j := strings.Index(got, "Recent messages"), strings.Index(got, c.heading); i < 0 || i > j || !strings.Contains(got[j:], c.lead) {
+		if i, j := strings.Index(got, "<chat>"), strings.Index(got, "<after>"); i < 0 || i > j {
 			t.Fatalf("%v: user turn %q", c.asked, got)
 		}
 	}
@@ -103,7 +103,7 @@ func TestRecentChatWithThePlatformAheadOfTheHost(t *testing.T) {
 	h.now = call.OccurredAt.Add(-3 * time.Second) // the host's clock, behind the platform's
 	h.mu.Unlock()
 	h.mustHandle(call)
-	if got := lastUserText(h.llm["otogi"].requests[0]); !strings.Contains(got, "Bob: the bridge is closed today") {
+	if got := lastUserText(h.llm["otogi"].requests[0]); !strings.Contains(got, `from="Bob">the bridge is closed today`) {
 		t.Fatalf("user turn %q", got)
 	}
 }
@@ -126,7 +126,7 @@ func TestChimeSeesWhatCameDuringTheWait(t *testing.T) {
 		t.Fatalf("%d replies", n)
 	}
 	got := lastUserText(h.llm["luna"].requests[0])
-	if !strings.Contains(got, "Sent after the message to answer:\n[") || !strings.Contains(got, "] Bob: the shaders broke for me\n\nThe message to answer:") || !strings.Contains(got, "Alice: anyone tried the new Unity?") {
+	if !strings.Contains(got, "<after>\n"+`<msg id="2"`) || !strings.Contains(got, `from="Bob">the shaders broke for me</msg>`+"\n</after>\n<answer>") || !strings.Contains(got, `from="Alice">anyone tried the new Unity?</msg>`) {
 		t.Fatalf("user turn %q", got)
 	}
 }

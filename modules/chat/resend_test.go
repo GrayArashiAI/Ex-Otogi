@@ -55,7 +55,7 @@ func TestResend(t *testing.T) {
 		ask := h.message("Bob", "otogi send that tank again")
 		h.mustHandle(ask)
 		req := p.requests[0]
-		if !strings.Contains(lastUserText(req), "[photo #00a0a6: a tank]") || !offers(req, resendTool) || offers(req, examineTool) {
+		if !strings.Contains(lastUserText(req), `<photo id="00a0a6">a tank</photo>`) || !offers(req, resendTool) || offers(req, examineTool) {
 			t.Fatalf("kept %v: turn %q, tools %+v", kept, lastUserText(req), req.Tools)
 		}
 		if len(p.requests) != 1 || h.streams[0].final.PlainText() != "Here it is." {
@@ -85,7 +85,7 @@ func TestResend(t *testing.T) {
 		h.mustHandle(echoed(h, resent.Ref, "[image]"))
 		p.responses = []llm.Response{answer("A tank.")}
 		h.mustHandle(h.message("Carol", "otogi what did you just send?"))
-		if got := lastUserText(p.requests[1]); !strings.Contains(got, "otogi (this account): [photo #00a0a6: a tank]") || strings.Contains(got, "[image]") {
+		if got := lastUserText(p.requests[1]); !strings.Contains(got, `from="otogi" by="agent"><photo id="00a0a6">a tank</photo>`) || strings.Contains(got, "[image]") {
 			t.Fatalf("kept %v: recent messages %q", kept, got)
 		}
 	}
@@ -312,13 +312,13 @@ func TestResentPictureReadsAsItsOriginal(t *testing.T) {
 
 	h.llm["luna"].responses = []llm.Response{answer("A picture.")}
 	h.mustHandle(h.message("Carol", "luna what did otogi send?"))
-	if got := lastUserText(h.llm["luna"].requests[0]); !strings.Contains(got, "otogi (this account): [photo]") || strings.Contains(got, "[image]") {
+	if got := lastUserText(h.llm["luna"].requests[0]); !strings.Contains(got, `from="otogi" by="agent"><photo/>`) || strings.Contains(got, "[image]") {
 		t.Fatalf("recent messages without descriptions %q", got)
 	}
 
 	p.responses = []llm.Response{answer("Yes.")}
 	h.mustHandle(h.message("Dave", "otogi is this a tank?", replyingTo(ref)))
-	if got := lastUserText(p.requests[len(p.requests)-1]); !strings.Contains(got, "[photo #00a0a6: a tank]") {
+	if got := lastUserText(p.requests[len(p.requests)-1]); !strings.Contains(got, `<photo id="00a0a6">a tank</photo>`) {
 		t.Fatalf("quote %q", got)
 	}
 }

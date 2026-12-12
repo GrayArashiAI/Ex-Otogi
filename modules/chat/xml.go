@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -119,4 +120,83 @@ func xmlTime(when, now time.Time, dated bool) string {
 		return when.Format("15:04")
 	}
 	return when.Format("2006-01-02 15:04")
+}
+
+// renderStored writes the messages of the user turn a thread keeps: each with
+// its date, none numbered, as the chat they came with is not kept.
+func renderStored(msgs []xmlMsg) otogi.Message {
+	var parts []otogi.Message
+	for i, x := range msgs {
+		if i > 0 {
+			parts = append(parts, otogi.TextMessage("\n"))
+		}
+		parts = append(parts, x.render("msg", time.Time{}, true, false))
+	}
+	return concat(parts)
+}
+
+// chatXML is the chat a reply's request shows: the recent messages
+// before those to answer, those to answer with the messages between
+// them, and those sent after.
+type chatXML struct{ before, answer, after []xmlMsg }
+
+// number gives every message its id, before, answer, then after, from 1,
+// and each reply its reply_to when the message it replies to is among them.
+func (c *chatXML) number() {
+	lists := [][]xmlMsg{c.before, c.answer, c.after}
+	ids := map[string]int{}
+	n := 0
+	for _, list := range lists {
+		for i := range list {
+			n++
+			list[i].id = n
+			ids[list[i].source] = n
+		}
+	}
+	for _, list := range lists {
+		for i := range list {
+			if list[i].replied != "" {
+				list[i].replyTo = ids[list[i].replied]
+			}
+		}
+	}
+}
+
+// render writes <chat>, <after> and <answer>, leaving out empty ones;
+// answer="yes" marks the messages to answer when <answer> holds others too.
+func (c chatXML) render(now time.Time) otogi.Message {
+	answer := slices.Clone(c.answer)
+	if all := !slices.ContainsFunc(answer, func(x xmlMsg) bool { return !x.answer }); all {
+		for i := range answer {
+			answer[i].answer = false
+		}
+	}
+	var parts []otogi.Message
+	section := func(tag string, msgs []xmlMsg) {
+		if len(msgs) == 0 {
+			return
+		}
+		if len(parts) > 0 {
+			parts = append(parts, otogi.TextMessage("\n"))
+		}
+		parts = append(parts, otogi.TextMessage("<"+tag+">"))
+		for _, x := range msgs {
+			parts = append(parts, otogi.TextMessage("\n"), x.render("msg", now, false, true))
+		}
+		parts = append(parts, otogi.TextMessage("\n</"+tag+">"))
+	}
+	section("chat", c.before)
+	section("after", c.after)
+	section("answer", answer)
+	return concat(parts)
+}
+
+// roles reports whether any message or quote shows a role.
+func (c chatXML) roles() bool {
+	for _, list := range [][]xmlMsg{c.before, c.answer, c.after} {
+		if slices.ContainsFunc(list, func(x xmlMsg) bool { return x.role != "" || x.quote != nil && x.quote.role != "" }) {
+			return true
+		}
+	}
+	return false
 }

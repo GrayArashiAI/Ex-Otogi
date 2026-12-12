@@ -121,7 +121,7 @@ func TestWaitGathersWhatTheSenderSendsNext(t *testing.T) {
 		t.Fatalf("%d replies, want 1", n)
 	}
 	text := lastUserText(h.llm["luna"].requests[0])
-	if !strings.Contains(text, "Answer: Alice: luna / Alice: luna how do I fix this error") || !strings.Contains(text, "Alice: luna how do I fix this error") {
+	if strings.Count(text, "<msg ") != 2 || !strings.Contains(text, `from="Alice">luna</msg>`) || !strings.Contains(text, `from="Alice">luna how do I fix this error</msg>`) {
 		t.Fatalf("user turn %q", text)
 	}
 	if b := batchOf(t, lastReply(h)); !slices.Equal(b["messages"].([]string), []string{"m1", "m2"}) {
