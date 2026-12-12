@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TundraWork/Ex-Otogi/pkg/decision"
 	"github.com/TundraWork/Ex-Otogi/pkg/llm"
+	mediasvc "github.com/TundraWork/Ex-Otogi/pkg/media"
 	"github.com/TundraWork/Ex-Otogi/pkg/otogi"
 )
 
@@ -204,7 +206,7 @@ func TestMemoryLeavesOutDeletedMessages(t *testing.T) {
 	h.chatter("Alice", "again ", 1)
 	h.remember()
 	batch := element(h.llm["mem"].requests[0], "take")
-	if strings.Contains(batch, "line 3\n") || !strings.Contains(batch, "again 1") {
+	if strings.Contains(batch, ">line 3</msg>") || !strings.Contains(batch, "again 1") {
 		t.Fatalf("batch:\n%s", batch)
 	}
 }
@@ -731,9 +733,9 @@ func TestMemoryAFailingBookHoldsBackNoOther(t *testing.T) {
 // operator's, and a sender with no ID untagged. Whom a message talks to and
 // a picture's ID, which these requests do not explain, are left out.
 func TestMemoryLinesXML(t *testing.T) {
-	prof := examiner("otogi")
+	prof := judgedExaminer("otogi")
 	prof.Memory = &MemoryConfig{Provider: "mem", Model: "mm"}
-	h, _ := newExamineHarness(t, prof)
+	h := newJudgedExamineHarness(t, prof)
 	h.m.operators = func() []string { return []string{"telegram:user:Alice"} }
 	h.mustHandle(h.message("Bob", "look", withParts("look", photo("tank"))))
 	h.mustHandle(h.message("Alice", "otogi hi"))
@@ -760,6 +762,42 @@ func TestMemoryLinesXML(t *testing.T) {
 	if got != want {
 		t.Fatalf("lines:\n%s\nwant:\n%s", got, want)
 	}
+	// The same line in a reply does say whom it talks to and the picture's ID,
+	// so the lines above leave them out on purpose.
+	x, err := h.m.lineMsg(context.Background(), chat1, lines[0], lineView{described: true, ids: true, addressees: h.m.profiles[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply := x.render("msg", time.Time{}, true, true).PlainText(); !strings.Contains(reply, `to="Alice"`) || !strings.Contains(reply, `<photo id=`) {
+		t.Fatalf("a reply's line shows no to and picture ID, so the check above proves nothing:\n%s", reply)
+	}
+}
+
+// judgedExaminer is an agent that examines media and judges whom messages
+// talk to.
+func judgedExaminer(name string) ProfileConfig {
+	pc := examiner(name)
+	pc.Judge = &JudgeConfig{Wake: &WakeConfig{Threshold: 0.8}, Addressees: &AddresseesConfig{People: 2}}
+	return pc
+}
+
+// newJudgedExamineHarness is newExamineHarness with a decision service.
+func newJudgedExamineHarness(t *testing.T, profiles ...ProfileConfig) *harness {
+	t.Helper()
+	media := newDescriber()
+	media.kept["tank"] = tank
+	// The agent wakes on its name, and every member a message might talk to
+	// is judged surely talked to.
+	d := &decider{answer: func(id string, req decision.Request) (float64, bool) {
+		if strings.HasPrefix(id, "to.u") {
+			return 0.9, true
+		}
+		if strings.Contains(asked(id, req), "otogi ") {
+			return 1, true
+		}
+		return 0, true
+	}}
+	return newHarnessWith(t, map[string]any{mediasvc.Service: media, mediasvc.StickersService: newStickerBox(), decision.Service: d}, profiles...)
 }
 
 // A batch goes to the memory model as elements: what came before it, the

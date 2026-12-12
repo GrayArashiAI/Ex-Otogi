@@ -376,13 +376,22 @@ func TestParseRecall(t *testing.T) {
 func TestRecallChatXML(t *testing.T) {
 	prof := rememberer()
 	prof.Media = &MediaConfig{AsText: true, Examine: &ExamineConfig{}}
-	h, _ := newExamineHarness(t, prof)
+	prof.Judge = &JudgeConfig{Wake: &WakeConfig{Threshold: 0.8}, Addressees: &AddresseesConfig{People: 2}}
+	h := newJudgedExamineHarness(t, prof)
 	h.noted(chat1, "Bob likes tanks", map[string]string{"user:Bob": "Bob"}, noteDay)
 	h.llm["otogi"].responses = []llm.Response{recalling("tanks"), answer("ok")}
 	h.llm["mem"].responses = []llm.Response{answer("none")}
 	h.mustHandle(h.message("Bob", "look", withParts("look", photo("tank"))))
 	h.mustHandle(h.message("Alice", "otogi what was it?"))
 	text := lastUserText(h.llm["mem"].requests[0])
+	lines, err := h.m.store.newest(context.Background(), chat1, 10)
+	if err != nil || len(lines) < 2 {
+		t.Fatalf("lines %d, err %v", len(lines), err)
+	}
+	// A reply would show whom the second line talks to; the recall must not.
+	if toWhom(h.m.profiles[0], lines[1]) == nil {
+		t.Fatalf("the second line is judged to talk to nobody, so no to is left out: %+v", lines[1])
+	}
 	at := func(min int) string {
 		return time.Date(2026, 10, 31, 12, min, 0, 0, time.UTC).In(time.Local).Format("2006-01-02 15:04")
 	}
