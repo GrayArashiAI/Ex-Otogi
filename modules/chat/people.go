@@ -116,8 +116,9 @@ func (m *Module) factor(platform otogi.PlatformID, actor string) float64 {
 
 // aboutPeople is the notes of the people named, as <people>, in the order
 // they are named and each once, for the model to know who they are; "" when
-// none of them has one. roles is whether any of them shows a role.
-func (m *Module) aboutPeople(platform otogi.PlatformID, named []sender) (text string, roles bool) {
+// none of them has one. A role shown here is shown on their message too,
+// which is what the system prompt's explanation looks for.
+func (m *Module) aboutPeople(platform otogi.PlatformID, named []sender) string {
 	var b strings.Builder
 	seen := map[string]bool{}
 	for _, s := range named {
@@ -132,13 +133,12 @@ func (m *Module) aboutPeople(platform otogi.PlatformID, named []sender) (text st
 			}
 			if role := xmlRole(s.role); role != "" {
 				b.WriteString(` role="` + role + `"`)
-				roles = true
 			}
 			b.WriteString(">" + xmlText.Replace(p.note) + "</person>\n")
 		}
 	}
 	if b.Len() == 0 {
-		return "", false
+		return ""
 	}
-	return "<people>\n" + b.String() + "</people>", roles
+	return "<people>\n" + b.String() + "</people>"
 }

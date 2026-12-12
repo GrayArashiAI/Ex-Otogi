@@ -121,7 +121,7 @@ func (m *Module) respond(ctx context.Context, inv otogi.Invocation, a ask, until
 	if picks != nil {
 		stickerList, a.hidden = picks.text(), picks.hidden
 	}
-	people, peopleRoles := m.aboutPeople(e.Platform, named)
+	people := m.aboutPeople(e.Platform, named)
 	sent := llm.Turn{Role: llm.RoleUser, Content: chat.render(started)}
 	if people != "" {
 		sent.Content = llm.Join(otogi.TextMessage(people), sent.Content)
@@ -157,7 +157,9 @@ func (m *Module) respond(ctx context.Context, inv otogi.Invocation, a ask, until
 			sent.Content = llm.Join(sent.Content, otogi.TextMessage(lookupNote))
 		}
 	}
-	req := llm.Request{Model: p.Model, System: m.system(p, e, stickerList, peopleRoles || chat.roles()), Thinking: p.Thinking, MaxOutput: p.MaxOutput, Temperature: p.Temperature, Tools: p.builtins, Plain: p.PlainText}
+	// The thread's turns are sent too, and may show a role this chat does not.
+	roles := chat.roles() || slices.ContainsFunc(path, func(t storedTurn) bool { return showsRole(t.Turn) })
+	req := llm.Request{Model: p.Model, System: m.system(p, e, stickerList, roles), Thinking: p.Thinking, MaxOutput: p.MaxOutput, Temperature: p.Temperature, Tools: p.builtins, Plain: p.PlainText}
 	for _, t := range path {
 		req.Turns = append(req.Turns, t.Turn)
 	}

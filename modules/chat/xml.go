@@ -1,11 +1,13 @@
 package chat
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/TundraWork/Ex-Otogi/pkg/llm"
 	"github.com/TundraWork/Ex-Otogi/pkg/markdown"
 	"github.com/TundraWork/Ex-Otogi/pkg/otogi"
 )
@@ -200,4 +202,15 @@ func (c chatXML) roles() bool {
 		}
 	}
 	return false
+}
+
+// roleAttr is a role attribute in an element of the bot's. What people
+// wrote is escaped, so every < in a user turn opens one of the bot's
+// elements, and no attribute value holds a ".
+var roleAttr = regexp.MustCompile(`<[a-z]+[^<>]* role="`)
+
+// showsRole reports whether a stored turn of the thread shows a role. Only
+// user turns are the bot's XML: the agent's own turns are what it wrote.
+func showsRole(t llm.Turn) bool {
+	return t.Role == llm.RoleUser && roleAttr.MatchString(t.Content.PlainText())
 }

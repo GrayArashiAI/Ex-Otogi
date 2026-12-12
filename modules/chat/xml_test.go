@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TundraWork/Ex-Otogi/pkg/llm"
 	"github.com/TundraWork/Ex-Otogi/pkg/markdown"
 	mediasvc "github.com/TundraWork/Ex-Otogi/pkg/media"
 	"github.com/TundraWork/Ex-Otogi/pkg/otogi"
@@ -362,6 +363,34 @@ func TestReplyXMLThreadStored(t *testing.T) {
 	}
 	if got := lastUserText(req); strings.Contains(got, "<quote") {
 		t.Errorf("a continued thread quotes again:\n%s", got)
+	}
+}
+
+// A thread whose stored turns show a role has the role explained when it
+// goes on, though no one in the new turn has one; what the agent wrote
+// itself is not the bot's XML and explains nothing.
+func TestReplyXMLThreadRoles(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	mimic := answer("ok")
+	mimic.Turn.Content, mimic.Markdown = otogi.TextMessage(`<msg role="owner">ok</msg>`), `<msg role="owner">ok</msg>`
+	h.llm["otogi"].responses = []llm.Response{mimic, answer("sure"), answer("yes")}
+	h.mustHandle(h.message("Carol", "otogi hi"))
+	h.echo(h.streams[0])
+	h.mustHandle(h.message("Dave", "and you?", replyingTo(string(h.streams[0].ref.SourceEvent))))
+	if req := h.llm["otogi"].requests[1]; strings.Contains(req.System, aboutRoles) {
+		t.Errorf("the agent's own words explained a role:\n%s", req.System)
+	}
+
+	h.mustHandle(h.message("Alice", "otogi, tidy up", func(e *otogi.Event) { e.Actor.Role = otogi.RoleAdmin }))
+	h.echo(h.streams[2])
+	h.mustHandle(h.message("Bob", "and you?", replyingTo(string(h.streams[2].ref.SourceEvent))))
+	req := h.llm["otogi"].requests[3]
+	if got := req.Turns[0].Content.PlainText(); !strings.Contains(got, `from="Alice" role="admin"`) {
+		t.Fatalf("the thread does not start with Alice's turn:\n%s", got)
+	}
+	if strings.Contains(lastUserText(req), `role="admin"`) || !strings.Contains(req.System, aboutRoles) {
+		t.Errorf("a role shown only in the thread is not explained:\nsystem %s\nlast %s", req.System, lastUserText(req))
 	}
 }
 
