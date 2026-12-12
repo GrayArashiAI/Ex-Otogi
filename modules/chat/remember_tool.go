@@ -117,7 +117,7 @@ func (n *noter) tool() llm.Tool {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]string{"noted": xmlText.Replace(text)}, nil
+		return map[string]string{"noted": text}, nil
 	})
 }
 
