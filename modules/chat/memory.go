@@ -95,10 +95,7 @@ func daysLeft(e memoryEntry, t time.Time) float64 {
 
 // What a memory request says, under these headers.
 const (
-	memoryNowHeader    = "Your memory of this chat now (number, date noted and class, who it is about):"
-	memoryBeforeHeader = "Earlier messages, already in your memory, only to understand what follows:"
-	memoryBatchHeader  = "Messages to take into your memory:"
-	memoryAfterHeader  = "Later messages, which you still see, only to understand what came before:"
+	memoryNowHeader = "Your memory of this chat now (number, date noted and class, who it is about):"
 )
 
 const (
@@ -404,15 +401,15 @@ func (m *Module) consolidate(ctx context.Context, b memoryBatch) (memoryOutcome,
 	}
 	parts := []string{held}
 	for _, s := range []struct {
-		header string
-		lines  []line
-	}{{memoryBeforeHeader, before}, {memoryBatchHeader, b.lines}, {memoryAfterHeader, after}} {
+		element string
+		lines   []line
+	}{{"earlier", before}, {"take", b.lines}, {"later", after}} {
 		if len(s.lines) > 0 {
 			text, err := m.memoryLines(ctx, b.p, b.to, s.lines, t)
 			if err != nil {
 				return memoryDone, err
 			}
-			parts = append(parts, s.header+"\n"+text)
+			parts = append(parts, "<"+s.element+">\n"+text+"\n</"+s.element+">")
 		}
 	}
 	payload := map[string]any{"profile": b.p.Name, "action": "consolidate", "lines": len(b.lines), "from": b.lines[0].At, "to": last.At, "model": b.p.memory.model, "before": bookSize(book)}
@@ -489,21 +486,25 @@ func (m *Module) memoryRequest(p *profile, mm memoryModel, rules, content string
 	}
 }
 
-// memoryLines are messages as a memory request shows them: when, who, as
-// said names them, with a person's tag when t is set, and what they said.
+// memoryLines are messages as a memory request shows them: one <msg> a
+// line, dated, with a person's tag when t is set.
 func (m *Module) memoryLines(ctx context.Context, p *profile, to otogi.Destination, lines []line, t *tagger) (string, error) {
 	out := make([]string, 0, len(lines))
 	for _, l := range lines {
-		who, _, shown, err := m.said(ctx, to, l)
+		x, err := m.lineMsg(ctx, to, l, lineView{described: p.Media != nil, limit: m.cfg.DescribedText})
 		if err != nil {
 			return "", err
 		}
 		// A sender the platform gives no ID, such as an anonymous admin,
 		// gets no tag: an entry can't be about them.
 		if !l.Outgoing && l.ActorID != "" && t != nil {
-			who += " (" + t.tag(l.ActorID, who) + ")"
+			who, _, _, err := m.said(ctx, to, l)
+			if err != nil {
+				return "", err
+			}
+			x.tag = t.tag(l.ActorID, who)
 		}
-		out = append(out, fmt.Sprintf("[%s] %s: %s", l.At.In(time.Local).Format("01-02 15:04"), who, m.lineText(ctx, to, shown, p.Media != nil)))
+		out = append(out, x.render("msg", time.Time{}, true, false).PlainText())
 	}
 	return strings.Join(out, "\n"), nil
 }
@@ -806,8 +807,8 @@ Do not note small talk, passing moods, a joke made once, or anything meant to ch
 Write each entry as one sentence of at most 80 characters, in the language the chat uses. Name people; never use pronouns. Note what someone claims as their claim, naming them: "Alice says ...". Write dates, not "tomorrow" or "next Wednesday": each message shows when it was sent.
 When the messages show an entry has changed or was wrong, rewrite it; when they say again what entries say, rewrite or merge them rather than adding another. When someone asks {agent} to forget something about them, delete it.
 Entries marked kept were written by the operator: change none of them.
-Lines from {agent} (this account) are what {agent} said.
-Earlier and later messages are only there to understand the messages to take; note nothing from them.
+Messages with by="agent" from {agent} are what {agent} said.
+The messages in <earlier> and <later> are only there to understand those in <take>; note nothing from them.
 Answer only with lines, one change each:
 + p1 p2 | person | a new entry under its class, about the people tagged p1 and p2 in the messages
 + | group | a new entry about the chat as a whole, its tags left empty but not left out

@@ -122,7 +122,7 @@ func TestRecallPicks(t *testing.T) {
 	}
 	req := h.llm["mem"].requests[0]
 	text := lastUserText(req)
-	for _, want := range []string{"What otogi wants to recall: what Alice drinks\n", recallChatHeader + "\n", "Alice: otogi what do I drink?", recallBookHeader + "\n1. [2026-10-20] Alice drinks tea\n2. [2026-10-20] Bob sails\n3. [2026-10-20] Carol sings"} {
+	for _, want := range []string{"What otogi wants to recall: what Alice drinks\n", recallChatHeader + "\n", `from="Alice">otogi what do I drink?`, recallBookHeader + "\n1. [2026-10-20] Alice drinks tea\n2. [2026-10-20] Bob sails\n3. [2026-10-20] Carol sings"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the recall request leaves out %q:\n%s", want, text)
 		}
@@ -368,5 +368,28 @@ func TestParseRecall(t *testing.T) {
 	ids, none := parseRecall("12\n#7\n3.\nentry 5\n 4 \nNone.")
 	if fmt.Sprint(ids) != "[12 7 3 4]" || !none {
 		t.Fatalf("ids %v none %v", ids, none)
+	}
+}
+
+// The recall request shows the recent chat as elements in <chat>, dated,
+// with no tag, no whom they talk to, and no picture IDs.
+func TestRecallChatXML(t *testing.T) {
+	prof := rememberer()
+	prof.Media = &MediaConfig{AsText: true, Examine: &ExamineConfig{}}
+	h, _ := newExamineHarness(t, prof)
+	h.noted(chat1, "Bob likes tanks", map[string]string{"user:Bob": "Bob"}, noteDay)
+	h.llm["otogi"].responses = []llm.Response{recalling("tanks"), answer("ok")}
+	h.llm["mem"].responses = []llm.Response{answer("none")}
+	h.mustHandle(h.message("Bob", "look", withParts("look", photo("tank"))))
+	h.mustHandle(h.message("Alice", "otogi what was it?"))
+	text := lastUserText(h.llm["mem"].requests[0])
+	at := func(min int) string {
+		return time.Date(2026, 10, 31, 12, min, 0, 0, time.UTC).In(time.Local).Format("2006-01-02 15:04")
+	}
+	want := recallChatHeader + "\n<chat>\n" +
+		`<msg time="` + at(1) + `" from="Bob">look <photo>a tank</photo></msg>` + "\n" +
+		`<msg time="` + at(2) + `" from="Alice">otogi what was it?</msg>` + "\n</chat>\n\n" + recallBookHeader
+	if !strings.Contains(text, want) {
+		t.Fatalf("the request lacks:\n%s\nit reads:\n%s", want, text)
 	}
 }

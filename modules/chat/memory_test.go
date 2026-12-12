@@ -84,12 +84,19 @@ func section(req llm.Request, header string) string {
 	if !ok {
 		return ""
 	}
-	for _, next := range []string{memoryNowHeader, memoryBeforeHeader, memoryBatchHeader, memoryAfterHeader} {
+	for _, next := range []string{"\n\n<earlier>", "\n\n<take>", "\n\n<later>"} {
 		if i := strings.Index(after, next); i >= 0 {
 			after = after[:i]
 		}
 	}
 	return after
+}
+
+// element is what a memory request holds in its <name> element.
+func element(req llm.Request, name string) string {
+	_, after, _ := strings.Cut(lastUserText(req), "<"+name+">\n")
+	body, _, _ := strings.Cut(after, "\n</"+name+">")
+	return body
 }
 
 func TestMemoryTakesWhatTheAgentNoLongerSees(t *testing.T) {
@@ -109,14 +116,14 @@ func TestMemoryTakesWhatTheAgentNoLongerSees(t *testing.T) {
 	if req.Model != "mm" || req.Thinking != "minimal" {
 		t.Errorf("model %q thinking %q, want mm and minimal", req.Model, req.Thinking)
 	}
-	batch, later := section(req, memoryBatchHeader), section(req, memoryAfterHeader)
-	if !strings.Contains(batch, "line 1\n") || !strings.Contains(batch, "line 20") || strings.Contains(batch, "line 21") {
+	batch, later := element(req, "take"), element(req, "later")
+	if !strings.Contains(batch, "line 1<") || !strings.Contains(batch, "line 20") || strings.Contains(batch, "line 21") {
 		t.Errorf("batch is not lines 1 to 20:\n%s", batch)
 	}
 	if !strings.Contains(later, "line 21") || !strings.Contains(later, "more 1") {
 		t.Errorf("later messages are not what the agent still sees:\n%s", later)
 	}
-	if !strings.Contains(batch, "Alice (p1)") {
+	if !strings.Contains(batch, `from="Alice" tag="p1"`) {
 		t.Errorf("senders are not tagged:\n%s", batch)
 	}
 	b := h.book(chat1)
@@ -143,7 +150,7 @@ func TestMemoryTakesWhatIsAboutToBePruned(t *testing.T) {
 	}
 	h.now = h.now.Add(30*24*time.Hour - 12*time.Hour)
 	h.remember()
-	if len(mem.requests) != 1 || !strings.Contains(section(mem.requests[0], memoryBatchHeader), "line 3") {
+	if len(mem.requests) != 1 || !strings.Contains(element(mem.requests[0], "take"), "line 3") {
 		t.Fatalf("messages about to be pruned were not taken: %d requests", len(mem.requests))
 	}
 	if len(h.book(chat1)) != 0 {
@@ -169,11 +176,11 @@ func TestMemoryReadsTheAgentsLinesAsSaid(t *testing.T) {
 	if len(mem.requests) != 1 {
 		t.Fatalf("requests %d, want 1", len(mem.requests))
 	}
-	batch := section(mem.requests[0], memoryBatchHeader)
-	if !strings.Contains(batch, "Otogi (this account): hello") || strings.Contains(batch, "**") {
+	batch := element(mem.requests[0], "take")
+	if !strings.Contains(batch, `from="Otogi" by="agent">hello`) || strings.Contains(batch, "**") {
 		t.Fatalf("the agent's line in the batch:\n%s", batch)
 	}
-	if !strings.Contains(mem.requests[0].System, "Lines from Otogi (this account) are what Otogi said.") {
+	if !strings.Contains(mem.requests[0].System, `Messages with by="agent" from Otogi are what Otogi said.`) {
 		t.Fatalf("system %q", mem.requests[0].System)
 	}
 }
@@ -196,7 +203,7 @@ func TestMemoryLeavesOutDeletedMessages(t *testing.T) {
 	h.mustHandle(otogi.Event{Platform: "telegram", Account: "main", Conversation: otogi.Conversation{ID: "chat:1", Kind: otogi.ConversationGroup}, SourceID: "m3", Action: otogi.ActionMessageDeleted})
 	h.chatter("Alice", "again ", 1)
 	h.remember()
-	batch := section(h.llm["mem"].requests[0], memoryBatchHeader)
+	batch := element(h.llm["mem"].requests[0], "take")
 	if strings.Contains(batch, "line 3\n") || !strings.Contains(batch, "again 1") {
 		t.Fatalf("batch:\n%s", batch)
 	}
@@ -416,8 +423,8 @@ func TestMemoryTagsNoSenderWithoutID(t *testing.T) {
 	h.chatter("Alice", "a", 19)
 	h.mustHandle(h.message("Admins", "anonymous", func(e *otogi.Event) { e.Actor.ID = "" }))
 	h.remember()
-	batch := section(h.llm["mem"].requests[0], memoryBatchHeader)
-	if !strings.Contains(batch, "Alice (p1): a1") || !strings.Contains(batch, ": anonymous") || strings.Contains(batch, "(p2)") {
+	batch := element(h.llm["mem"].requests[0], "take")
+	if !strings.Contains(batch, `from="Alice" tag="p1">a1`) || !strings.Contains(batch, `from="Admins">anonymous`) || strings.Contains(batch, "p2") {
 		t.Fatalf("batch:\n%s", batch)
 	}
 }
@@ -439,7 +446,7 @@ func TestMemoryRetriesWhenTheRequestFails(t *testing.T) {
 		t.Fatalf("a failed request did not end the run: %d requests", len(mem.requests))
 	}
 	h.remember()
-	if !strings.Contains(section(mem.requests[4], memoryBatchHeader), "line 1\n") {
+	if !strings.Contains(element(mem.requests[4], "take"), "line 1<") {
 		t.Fatal("after failed requests, the batch was not the same")
 	}
 	if b := h.book(chat1); len(b) != 1 {
@@ -463,11 +470,11 @@ func TestMemorySkipsABatchAnsweredUnusablyThreeTimes(t *testing.T) {
 	h.remember()
 	h.remember()
 	for i, req := range mem.requests[:3] {
-		if !strings.Contains(section(req, memoryBatchHeader), "line 1\n") {
+		if !strings.Contains(element(req, "take"), "line 1<") {
 			t.Fatalf("request %d is not the first batch", i)
 		}
 	}
-	if len(mem.requests) != 4 || !strings.Contains(section(mem.requests[3], memoryBatchHeader), "line 21") {
+	if len(mem.requests) != 4 || !strings.Contains(element(mem.requests[3], "take"), "line 21") {
 		t.Fatalf("after three unusable answers the next batch was not taken: %d requests", len(mem.requests))
 	}
 	recs := h.memoryRecords()
@@ -626,13 +633,13 @@ func TestMemoryTakesAtMostThreeBatchesARunOldestFirst(t *testing.T) {
 	if len(mem.requests) != 3 {
 		t.Fatalf("requests %d, want 3", len(mem.requests))
 	}
-	for i, want := range []string{"two-1\n", "two-21", "one-1\n"} {
-		if !strings.Contains(section(mem.requests[i], memoryBatchHeader), want) {
+	for i, want := range []string{"two-1<", "two-21", "one-1<"} {
+		if !strings.Contains(element(mem.requests[i], "take"), want) {
 			t.Errorf("request %d is not the batch from %s", i, want)
 		}
 	}
 	h.remember()
-	if len(mem.requests) != 4 || !strings.Contains(section(mem.requests[3], memoryBatchHeader), "one-21") {
+	if len(mem.requests) != 4 || !strings.Contains(element(mem.requests[3], "take"), "one-21") {
 		t.Fatalf("the next run did not take the rest: %d requests", len(mem.requests))
 	}
 }
@@ -694,7 +701,7 @@ func TestMemoryAFailingBookHoldsBackNoOther(t *testing.T) {
 	h.host.lists[[2]string{"otogi", "telegram:chat:2"}] = "test"
 	mem := h.llm["mem"]
 	mem.errFor = func(req llm.Request) error {
-		if strings.Contains(section(req, memoryBatchHeader), "two-") {
+		if strings.Contains(element(req, "take"), "two-") {
 			return &llm.HTTPError{Provider: "mem", Status: 400, Message: "too long", Kind: otogi.ErrInvalid}
 		}
 		return nil
@@ -704,7 +711,7 @@ func TestMemoryAFailingBookHoldsBackNoOther(t *testing.T) {
 	h.remember()
 	var one, two int
 	for _, req := range mem.requests {
-		if strings.Contains(section(req, memoryBatchHeader), "two-") {
+		if strings.Contains(element(req, "take"), "two-") {
 			two++
 		} else {
 			one++
@@ -714,7 +721,72 @@ func TestMemoryAFailingBookHoldsBackNoOther(t *testing.T) {
 		t.Fatalf("one run: %d requests for the failing book, %d for the other, want 1 and 3", two, one)
 	}
 	h.remember()
-	if !strings.Contains(section(mem.requests[len(mem.requests)-1], memoryBatchHeader), "one-61") || !strings.Contains(section(mem.requests[len(mem.requests)-2], memoryBatchHeader), "two-1\n") {
+	if !strings.Contains(element(mem.requests[len(mem.requests)-1], "take"), "one-61") || !strings.Contains(element(mem.requests[len(mem.requests)-2], "take"), "two-1<") {
 		t.Fatal("the next run did not ask the failing book again and go on with the other")
+	}
+}
+
+// A memory request shows each message as an element, with its date: a
+// person's with the tag the model answers by, the agent's by="agent", an
+// operator's, and a sender with no ID untagged. Whom a message talks to and
+// a picture's ID, which these requests do not explain, are left out.
+func TestMemoryLinesXML(t *testing.T) {
+	prof := examiner("otogi")
+	prof.Memory = &MemoryConfig{Provider: "mem", Model: "mm"}
+	h, _ := newExamineHarness(t, prof)
+	h.m.operators = func() []string { return []string{"telegram:user:Alice"} }
+	h.mustHandle(h.message("Bob", "look", withParts("look", photo("tank"))))
+	h.mustHandle(h.message("Alice", "otogi hi"))
+	h.echo(h.streams[0])
+	h.mustHandle(h.message("Admins", "anonymous", func(e *otogi.Event) { e.Actor.ID = "" }))
+	lines, err := h.m.store.newest(context.Background(), chat1, 10)
+	if err != nil || len(lines) != 4 {
+		t.Fatalf("lines %d, err %v", len(lines), err)
+	}
+	lines[0].Addressees = []addressee{{Name: "Alice", P: 0.9}}
+	got, err := h.m.memoryLines(context.Background(), h.m.profiles[0], chat1, lines, newTagger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(min int) string {
+		return time.Date(2026, 10, 31, 12, min, 0, 0, time.UTC).In(time.Local).Format("2006-01-02 15:04")
+	}
+	want := strings.Join([]string{
+		`<msg time="` + at(1) + `" from="Bob" tag="p1">look <photo>a tank</photo></msg>`,
+		`<msg time="` + at(2) + `" from="Alice" operator="yes" tag="p2">otogi hi</msg>`,
+		`<msg time="` + at(3) + `" from="otogi" by="agent">hello</msg>`,
+		`<msg time="` + at(4) + `" from="Admins">anonymous</msg>`,
+	}, "\n")
+	if got != want {
+		t.Fatalf("lines:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A batch goes to the memory model as elements: what came before it, the
+// messages to take, and what came after, an empty one left out; the system
+// prompt names them.
+func TestConsolidateSections(t *testing.T) {
+	h := newMemoryHarness(t, MemoryConfig{Provider: "mem", Model: "mm", Batch: 20}, 5, "none", "none")
+	mem := h.llm["mem"]
+	h.chatter("Alice", "line ", 45)
+	h.remember()
+	if len(mem.requests) != 2 {
+		t.Fatalf("requests %d, want 2", len(mem.requests))
+	}
+	first, second := lastUserText(mem.requests[0]), lastUserText(mem.requests[1])
+	if strings.Contains(first, "<earlier>") || !strings.Contains(first, "\n\n<take>\n<msg ") || !strings.Contains(first, "</take>\n\n<later>\n<msg ") || !strings.HasSuffix(first, "</msg>\n</later>") {
+		t.Errorf("the first batch:\n%s", first)
+	}
+	if !strings.Contains(second, "\n\n<earlier>\n<msg ") || !strings.Contains(second, "</earlier>\n\n<take>\n<msg ") || !strings.HasSuffix(second, "</msg>\n</later>") {
+		t.Errorf("the second batch:\n%s", second)
+	}
+	sys := mem.requests[0].System
+	for _, want := range []string{
+		`Messages with by="agent" from otogi are what otogi said.`,
+		"The messages in <earlier> and <later> are only there to understand those in <take>; note nothing from them.",
+	} {
+		if !strings.Contains(sys, want) {
+			t.Errorf("system lacks %q:\n%s", want, sys)
+		}
 	}
 }

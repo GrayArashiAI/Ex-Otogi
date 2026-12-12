@@ -145,7 +145,7 @@ func (r *recaller) recall(ctx context.Context, what string) (string, error) {
 	if s := renamedText(r.renamed); s != "" {
 		entries = append(entries, s)
 	}
-	content := fmt.Sprintf("What %s wants to recall: %s\n\n%s\n%s\n\n%s\n%s", p.title(), what, recallChatHeader, chat, recallBookHeader, strings.Join(entries, "\n"))
+	content := fmt.Sprintf("What %s wants to recall: %s\n\n%s\n<chat>\n%s\n</chat>\n\n%s\n%s", p.title(), what, recallChatHeader, chat, recallBookHeader, strings.Join(entries, "\n"))
 	// Only the request is bounded: what follows is the database, and the
 	// record is kept however long it took.
 	gen, cancel := context.WithTimeout(ctx, recallTimeout)
