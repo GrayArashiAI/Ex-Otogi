@@ -653,19 +653,23 @@ func (c *Config) profiles(providers func(string) (llm.Provider, error)) ([]*prof
 			if !s.web && !s.read {
 				refuse(".search", errors.New("needs web_search or url_context in tools, to answer"))
 			}
+			var need []string
+			if s.web {
+				need = append(need, llm.BuiltinWebSearch)
+			}
+			if s.read {
+				need = append(need, llm.BuiltinURLContext)
+			}
 			for j, st := range s.steps {
-				for _, need := range []struct {
-					name string
-					on   bool
-				}{{llm.BuiltinWebSearch, s.web}, {llm.BuiltinURLContext, s.read}} {
-					if need.on && st.provider != nil && !runsBuiltin(st.provider, need.name) {
-						refuse(fmt.Sprintf(".search.steps[%d].provider", j), fmt.Errorf("provider %q does not run %s", st.Provider, need.name))
+				for _, name := range need {
+					if st.provider != nil && !runsBuiltin(st.provider, name) {
+						refuse(fmt.Sprintf(".search.steps[%d].provider", j), fmt.Errorf("provider %q does not run %s", st.Provider, name))
 					}
 				}
 			}
 			p.search = s
 		}
-		if err == nil {
+		if provider != nil {
 			for _, t := range p.builtins {
 				switch {
 				case runsBuiltin(provider, t.Builtin):

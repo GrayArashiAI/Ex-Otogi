@@ -45,7 +45,7 @@ func toolList(specs []llm.ToolSpec, server map[string]bool) ([]map[string]any, e
 				fn["parameters"] = s.Function.Parameters
 			}
 			tools = append(tools, map[string]any{"type": "function", "function": fn})
-		case server[s.Builtin] && builtins[s.Builtin] != "":
+		case server[s.Builtin]:
 			tools = append(tools, map[string]any{"type": builtins[s.Builtin]})
 		default:
 			return nil, fmt.Errorf("tool %q: not among this service's server_tools: %w", s.Builtin, otogi.ErrUnsupported)

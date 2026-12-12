@@ -41,19 +41,26 @@ func (m *Module) mediaText(ctx context.Context, from otogi.Destination, media []
 			words = append(words, t)
 			continue
 		}
-		if described && m.describer != nil {
-			d, ok, err := m.describer.Lookup(ctx, from, md)
-			if err != nil {
-				m.host.Logger().WarnContext(ctx, "chat: reading a media description", "error", err)
-			}
-			if ok {
-				words = append(words, descriptionText(md, d, m.cfg.DescribedText, ids))
-				continue
-			}
+		if d, ok := m.keptDescription(ctx, from, md, described); ok {
+			words = append(words, descriptionText(md, d, m.cfg.DescribedText, ids))
+			continue
 		}
 		words = append(words, "["+mediaWord(md)+"]")
 	}
 	return strings.Join(words, " ")
+}
+
+// keptDescription is the description the media module kept of md, when
+// described is set and there is one; a failed read is logged and reads as none.
+func (m *Module) keptDescription(ctx context.Context, from otogi.Destination, md otogi.Media, described bool) (mediasvc.Description, bool) {
+	if !described || m.describer == nil {
+		return mediasvc.Description{}, false
+	}
+	d, ok, err := m.describer.Lookup(ctx, from, md)
+	if err != nil {
+		m.host.Logger().WarnContext(ctx, "chat: reading a media description", "error", err)
+	}
+	return d, ok
 }
 
 // awaitDescriptions waits, until until at most, for the media module to
@@ -144,12 +151,8 @@ func (m *Module) mediaXML(ctx context.Context, from otogi.Destination, media []o
 // kept description when described, and note if it has one.
 func (m *Module) describedElement(ctx context.Context, from otogi.Destination, md otogi.Media, described, ids bool, limit int, note string) string {
 	var d *mediasvc.Description
-	if md.Transcript == "" && described && m.describer != nil {
-		kept, ok, err := m.describer.Lookup(ctx, from, md)
-		if err != nil {
-			m.host.Logger().WarnContext(ctx, "chat: reading a media description", "error", err)
-		}
-		if ok {
+	if md.Transcript == "" {
+		if kept, ok := m.keptDescription(ctx, from, md, described); ok {
 			d = &kept
 		}
 	}
@@ -164,7 +167,7 @@ func (m *Module) describedElement(ctx context.Context, from otogi.Destination, m
 // from the element's name, as the element alone would lose it. Text is cut
 // as clip cuts it, to limit.
 func mediaElement(md otogi.Media, d *mediasvc.Description, limit int, ids bool, note string) string {
-	name, _, _ := strings.Cut(mediaWord(md), " ")
+	name := mediaName(md)
 	if d != nil && d.Sticker != 0 {
 		name = "sticker"
 	}
@@ -199,8 +202,7 @@ func mediaElement(md otogi.Media, d *mediasvc.Description, limit int, ids bool, 
 		}
 	}
 	if md.Duration > 0 {
-		s := int(md.Duration.Round(time.Second) / time.Second)
-		attr("length", fmt.Sprintf("%d:%02d", s/60, s%60))
+		attr("length", mmss(md.Duration))
 	}
 	if note != "" {
 		attr("note", note)
@@ -230,8 +232,7 @@ func descriptionText(md otogi.Media, d mediasvc.Description, limit int, ids bool
 	case d.Kind == mediasvc.KindVideo:
 		label = "Said"
 		if md.Duration > 0 {
-			s := int(md.Duration.Round(time.Second) / time.Second)
-			head += fmt.Sprintf(" %d:%02d", s/60, s%60)
+			head += " " + mmss(md.Duration)
 		}
 	}
 	if ids && d.Sticker == 0 && d.ID != "" {

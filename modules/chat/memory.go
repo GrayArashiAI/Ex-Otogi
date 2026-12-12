@@ -498,11 +498,7 @@ func (m *Module) memoryLines(ctx context.Context, p *profile, to otogi.Destinati
 		// A sender the platform gives no ID, such as an anonymous admin,
 		// gets no tag: an entry can't be about them.
 		if !l.Outgoing && l.ActorID != "" && t != nil {
-			who, _, _, err := m.said(ctx, to, l)
-			if err != nil {
-				return "", err
-			}
-			x.tag = t.tag(l.ActorID, who)
+			x.tag = t.tag(l.ActorID, m.nameOf(to.Platform, l.ActorID, l.ActorName, l.ActorRole))
 		}
 		out = append(out, x.render("msg", time.Time{}, true, false).PlainText())
 	}

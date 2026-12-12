@@ -424,6 +424,19 @@ func describe(p otogi.Part) string {
 	return "[" + string(p.Kind) + "]"
 }
 
+// mediaName is the kind of media as its element is named: mediaWord without
+// the length.
+func mediaName(m otogi.Media) string {
+	name, _, _ := strings.Cut(mediaWord(m), " ")
+	return name
+}
+
+// mmss is d as m:ss.
+func mmss(d time.Duration) string {
+	s := int(d.Round(time.Second) / time.Second)
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
+}
+
 func mediaWord(m otogi.Media) string {
 	word := string(m.Role)
 	switch m.Role {

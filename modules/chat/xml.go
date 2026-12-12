@@ -167,7 +167,7 @@ func (c *chatXML) number() {
 // answer="yes" marks the messages to answer when <answer> holds others too.
 func (c chatXML) render(now time.Time) otogi.Message {
 	answer := slices.Clone(c.answer)
-	if all := !slices.ContainsFunc(answer, func(x xmlMsg) bool { return !x.answer }); all {
+	if !slices.ContainsFunc(answer, func(x xmlMsg) bool { return !x.answer }) {
 		for i := range answer {
 			answer[i].answer = false
 		}

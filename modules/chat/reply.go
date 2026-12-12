@@ -95,15 +95,12 @@ func (m *Module) respond(ctx context.Context, inv otogi.Invocation, a ask, until
 	var left []line // the recent lines left out as the thread's or the batch's
 	if p.context > 0 {
 		var inRecent []sender
-		if chat.before, chat.after, inRecent, left, err = m.contextLines(ctx, a, path, inBatch, started); err != nil {
+		if chat.before, chat.after, inRecent, left, err = m.contextLines(ctx, a, path, inBatch, quotedMedia(asked), started); err != nil {
 			return "", err
 		}
 		named = append(inRecent, named...)
 	}
 	chat.number()
-	if err := m.showQuoted(ctx, e.Destination(), p, &chat); err != nil {
-		return "", err
-	}
 	if err := m.quoteGone(ctx, e.Destination(), p, &chat, &named); err != nil {
 		return "", err
 	}
@@ -441,7 +438,7 @@ func (m *Module) askContent(ctx context.Context, inv otogi.Invocation, a ask, un
 			add(msg)
 			continue
 		}
-		x, err := m.lineMsg(ctx, to, l, lineView{described: a.p.Media != nil, ids: a.p.ids(), limit: m.cfg.DescribedText, addressees: a.p})
+		x, err := m.lineMsg(ctx, to, l, m.view(a.p))
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -568,6 +565,11 @@ type lineView struct {
 	shown []shownMedia
 }
 
+// view is how p's agent reads a transcript line.
+func (m *Module) view(p *profile) lineView {
+	return lineView{described: p.Media != nil, ids: p.ids(), limit: m.cfg.DescribedText, addressees: p}
+}
+
 // lineMsg is a transcript line as a message: its sender as said finds them,
 // by an agent's title or the account's name, or a person's, and its text
 // and media as v shows them.
@@ -607,10 +609,7 @@ func (m *Module) lineMsg(ctx context.Context, to otogi.Destination, l line, v li
 		add(otogi.TextMessage(stickerElement(l.Sticker)))
 	case len(v.shown) > 0:
 		for i, md := range l.Media {
-			sh := shownMedia{}
-			if i < len(v.shown) {
-				sh = v.shown[i]
-			}
+			sh := v.shown[i]
 			add(otogi.TextMessage(m.describedElement(ctx, to, md, v.described, v.ids, v.limit, sh.note)))
 			if sh.part != nil {
 				parts = append(parts, *sh.part)
@@ -619,40 +618,21 @@ func (m *Module) lineMsg(ctx context.Context, to otogi.Destination, l line, v li
 	case len(l.Media) > 0:
 		add(otogi.TextMessage(m.mediaXML(ctx, to, l.Media, v.described, v.ids, v.limit)))
 	}
-	if len(parts) > 0 {
-		x.body = concat(parts)
-	}
+	x.body = concat(parts)
 	return x, nil
 }
 
-// showQuoted gives the message each message to answer replies to, when the
-// request shows it among the recent messages and so leaves its quote out, the
-// pictures its quote carries: that message keeps its line as any has it, each
-// media's element followed by the media itself, or by nothing when the
-// element says it could not be given.
-func (m *Module) showQuoted(ctx context.Context, to otogi.Destination, p *profile, c *chatXML) error {
-	for _, x := range c.answer {
-		if x.quote == nil || len(x.quote.shown) == 0 || x.replyTo == 0 {
-			continue
+// quotedMedia is the media each message to answer carries in its quote, by
+// the source ID of the message it replies to: the recent chat shows that
+// message with them (contextLines).
+func quotedMedia(msgs []xmlMsg) map[string][]shownMedia {
+	out := map[string][]shownMedia{}
+	for _, x := range msgs {
+		if x.quote != nil && len(x.quote.shown) > 0 {
+			out[x.replied] = x.quote.shown
 		}
-		i := slices.IndexFunc(c.before, func(t xmlMsg) bool { return t.id == x.replyTo })
-		if i < 0 {
-			continue
-		}
-		l, found, err := m.store.message(ctx, to, x.replied)
-		if err != nil {
-			return err
-		}
-		if !found {
-			continue
-		}
-		shown, err := m.lineMsg(ctx, to, l, lineView{described: p.Media != nil, ids: p.ids(), limit: m.cfg.DescribedText, shown: x.quote.shown})
-		if err != nil {
-			return err
-		}
-		c.before[i].body = shown.body
 	}
-	return nil
+	return out
 }
 
 // quoteGone gives each message of the chat that replies to one the request
@@ -660,25 +640,37 @@ func (m *Module) showQuoted(ctx context.Context, to otogi.Destination, p *profil
 // judgment cuts it, and adds their senders to named. The messages to answer
 // have theirs whole, or none.
 func (m *Module) quoteGone(ctx context.Context, to otogi.Destination, p *profile, c *chatXML, named *[]sender) error {
+	type gone struct {
+		x xmlMsg
+		q line
+	}
+	seen := map[string]*gone{} // by source ID; nil for a message not kept
 	for _, list := range [][]xmlMsg{c.before, c.answer, c.after} {
 		for i, x := range list {
 			if x.answer || x.replied == "" || x.replyTo != 0 {
 				continue
 			}
-			q, found, err := m.store.message(ctx, to, x.replied)
-			if err != nil {
-				return err
+			g, read := seen[x.replied]
+			if !read {
+				q, found, err := m.store.message(ctx, to, x.replied)
+				if err != nil {
+					return err
+				}
+				if found {
+					qx, err := m.lineMsg(ctx, to, q, lineView{described: p.Media != nil, ids: p.ids(), cut: true})
+					if err != nil {
+						return err
+					}
+					g = &gone{qx, q}
+				}
+				seen[x.replied] = g
 			}
-			if !found {
+			if g == nil {
 				continue
 			}
-			qx, err := m.lineMsg(ctx, to, q, lineView{described: p.Media != nil, ids: p.ids(), cut: true})
-			if err != nil {
-				return err
-			}
-			list[i].quote = &qx
-			if !q.Outgoing {
-				*named = append(*named, sender{q.ActorID, q.ActorName, q.ActorRole})
+			list[i].quote = &g.x
+			if !g.q.Outgoing {
+				*named = append(*named, sender{g.q.ActorID, g.q.ActorName, g.q.ActorRole})
 			}
 		}
 	}
@@ -701,7 +693,7 @@ func (s shownMedia) message(md otogi.Media) otogi.Message {
 	if s.part == nil {
 		return otogi.TextMessage(mediaElement(md, nil, 0, false, s.note))
 	}
-	name, _, _ := strings.Cut(mediaWord(md), " ")
+	name := mediaName(md)
 	return concat([]otogi.Message{otogi.TextMessage("<" + name + ">"), *s.part, otogi.TextMessage("</" + name + ">")})
 }
 
@@ -750,7 +742,7 @@ func (m *Module) loadMedia(ctx context.Context, inv otogi.Invocation, from otogi
 // agent's reply to an earlier message, or what the chat said while the agent
 // waited. It returns too the lines it left out, of which the thread's: who
 // sent them may still be mentioned.
-func (m *Module) contextLines(ctx context.Context, a ask, path []storedTurn, inBatch map[string]bool, until time.Time) (before, after []xmlMsg, named []sender, left []line, err error) {
+func (m *Module) contextLines(ctx context.Context, a ask, path []storedTurn, inBatch map[string]bool, quoted map[string][]shownMedia, until time.Time) (before, after []xmlMsg, named []sender, left []line, err error) {
 	p, e := a.p, a.msgs[0]
 	inThread := maps.Clone(inBatch)
 	for _, t := range path {
@@ -783,14 +775,18 @@ func (m *Module) contextLines(ctx context.Context, a ask, path []storedTurn, inB
 	// After the last message to answer: where the turn ends (askContent).
 	answered := cmp.Or(a.msgs[len(a.msgs)-1].OccurredAt, until)
 	for _, l := range lines {
-		x, err := m.lineMsg(ctx, e.Destination(), l, lineView{described: p.Media != nil, ids: p.ids(), limit: m.cfg.DescribedText, addressees: p})
+		v, late := m.view(p), l.At.After(answered)
+		if !late {
+			v.shown = quoted[l.SourceID]
+		}
+		x, err := m.lineMsg(ctx, e.Destination(), l, v)
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
 		if !l.Outgoing {
 			named = append(named, sender{l.ActorID, l.ActorName, l.ActorRole})
 		}
-		if l.At.After(answered) {
+		if late {
 			after = append(after, x)
 		} else {
 			before = append(before, x)
