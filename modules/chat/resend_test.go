@@ -141,7 +141,7 @@ func TestResendFailures(t *testing.T) {
 		setup func(*harness, *describer)
 		want  string
 	}{
-		{"not an ID", "00a0a6", nil, `"00a0a6": want the ID as the chat shows it, as "#2ce7ad"`},
+		{"not an ID", "photo", nil, `"photo": want the id of its element, such as 2ce7ad`},
 		{"a kept sticker", "sticker 3", nil, "that is a kept sticker: send it with send_sticker"},
 		{"not shown", "#ffffff", nil, "no picture #ffffff in this chat's recent messages"},
 		{"a video", "#0c1d00", nil, "videos cannot be sent again"},
@@ -320,5 +320,19 @@ func TestResentPictureReadsAsItsOriginal(t *testing.T) {
 	h.mustHandle(h.message("Dave", "otogi is this a tank?", replyingTo(ref)))
 	if got := lastUserText(p.requests[len(p.requests)-1]); !strings.Contains(got, `<photo id="00a0a6">a tank</photo>`) {
 		t.Fatalf("quote %q", got)
+	}
+}
+
+// The ID is taken as the chat shows it, and with the # it used to have.
+func TestResendTakesTheIDAsShown(t *testing.T) {
+	for _, id := range []string{"00a0a6", "#00a0a6"} {
+		h, _ := newExamineHarness(t, resenderProfile("otogi"))
+		h.llm["otogi"].responses = []llm.Response{resends("Here.", id)}
+		h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
+		h.mustHandle(h.message("Bob", "otogi send that again"))
+		rec := toolRecords(h)
+		if len(rec) != 1 || rec[0]["error"] != nil || len(h.sends) != 1 || h.sends[0].slot != pictureSlot {
+			t.Fatalf("%q: chat.tool %+v, sends %+v", id, rec, h.sends)
+		}
 	}
 }

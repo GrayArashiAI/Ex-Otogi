@@ -166,7 +166,7 @@ func TestExamineFailures(t *testing.T) {
 		setup func(*harness, *describer)
 		want  string
 	}{
-		{"not an ID", "00a0a6", nil, `"00a0a6": want the ID as the chat shows it, as "#2ce7ad", or "sticker 3"`},
+		{"not an ID", "photo", nil, `"photo": want the id of its element, such as 2ce7ad, or "sticker 3"`},
 		{"not shown", "#ffffff", nil, "no media #ffffff in this chat's recent messages"},
 		{"not fetched", "#00a0a6", func(h *harness, _ *describer) { h.fetchErr = errors.New("404") }, "its original can no longer be fetched; answer from its description"},
 		{"unavailable", "#00a0a6", func(_ *harness, d *describer) { d.examineErr = otogi.ErrUnavailable }, "the media model is unavailable now; answer from its description"},
@@ -190,6 +190,20 @@ func TestExamineFailures(t *testing.T) {
 		}
 		if got := h.streams[len(h.streams)-1].final.PlainText(); got != "Some tank." {
 			t.Fatalf("%s: reply %q", c.name, got)
+		}
+	}
+}
+
+// The ID is taken as the chat shows it, and with the # it used to have.
+func TestExamineTakesTheIDAsShown(t *testing.T) {
+	for _, id := range []string{"00a0a6", "#00a0a6"} {
+		h, media := newExamineHarness(t, examiner("otogi"))
+		h.llm["otogi"].responses = []llm.Response{examining(id, "which model?"), answer("A T-72.")}
+		h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
+		h.mustHandle(h.message("Bob", "otogi what tank is that?"))
+		rec := toolRecords(h)
+		if len(rec) != 1 || rec[0]["error"] != nil || len(media.examined) == 0 || media.examined[0].name != "tank" {
+			t.Fatalf("%q: chat.tool %+v, Examine calls %+v", id, rec, media.examined)
 		}
 	}
 }

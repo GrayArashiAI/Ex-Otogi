@@ -382,7 +382,7 @@ func TestWhatDoesNotTrigger(t *testing.T) {
 }
 
 // A reply to a message the recent chat shows has reply_to and no quote; the
-// picture that message holds is given once, as itself, in its own element.
+// picture that message holds is given once, as itself, right after its element.
 func TestRepliedToPictureInTheRecentChat(t *testing.T) {
 	h := newHarness(t)
 	h.mustHandle(h.message("Bob", "", withParts("", photo("cat"))))
@@ -390,10 +390,10 @@ func TestRepliedToPictureInTheRecentChat(t *testing.T) {
 	h.mustHandle(h.message("Alice", "otogi, what is this?", replyingTo("m1")))
 	req := h.llm["otogi"].requests[0]
 	want := "<chat>\n" +
-		`<msg id="1" time="` + at(1) + `" from="Bob"><photo></photo></msg>` + "\n" +
+		`<msg id="1" time="` + at(1) + `" from="Bob"><photo/>{bytes of cat}</msg>` + "\n" +
 		`<msg id="2" time="` + at(2) + `" from="Bob">so</msg>` + "\n</chat>\n<answer>\n" +
 		`<msg id="3" time="` + at(3) + `" from="Alice" reply_to="1">otogi, what is this?</msg>` + "\n</answer>"
-	if got := lastUserText(req); got != want || mediaParts(req) != 1 {
+	if got := shape(req); got != want || mediaParts(req) != 1 {
 		t.Fatalf("%d media parts; request:\n%s\nwant:\n%s", mediaParts(req), got, want)
 	}
 }

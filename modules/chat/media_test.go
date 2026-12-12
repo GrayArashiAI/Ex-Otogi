@@ -175,18 +175,14 @@ func TestDescriptionsInTheTranscript(t *testing.T) {
 	h.mustHandle(h.message("Alice", "otogi, what are these?", replyingTo("m1")))
 
 	req := h.llm["otogi"].requests[0]
-	text := lastUserText(req)
-	// The picture replied to, which the recent chat shows, is given as
-	// itself, once, in its own message, not as its description.
+	// The picture replied to, which the recent chat shows, is described like
+	// any line, and given as itself once, right after its element.
 	want := "<chat>\n" +
-		`<msg id="1" time="` + at(1) + `" from="Bob"><photo></photo></msg>` + "\n" +
+		`<msg id="1" time="` + at(1) + `" from="Bob"><photo kind="sticker">a cat eating watermelon, content</photo>{bytes of cat}</msg>` + "\n" +
 		`<msg id="2" time="` + at(2) + `" from="Bob">and this <photo/></msg>` + "\n</chat>\n<answer>\n" +
 		`<msg id="3" time="` + at(3) + `" from="Alice" reply_to="1">otogi, what are these?</msg>` + "\n</answer>"
-	if text != want {
-		t.Errorf("request:\n%s\nwant:\n%s", text, want)
-	}
-	if n := mediaParts(req); n != 1 || strings.Contains(text, "a cat eating watermelon") {
-		t.Fatalf("%d media parts, want the picture replied to once and not its description:\n%s", n, text)
+	if got := shape(req); got != want || mediaParts(req) != 1 {
+		t.Fatalf("%d media parts; request:\n%s\nwant:\n%s", mediaParts(req), got, want)
 	}
 
 	// With as_text it is the description.
@@ -564,4 +560,87 @@ func TestJudgmentSeesTranscripts(t *testing.T) {
 			t.Fatalf("described %v: the judgment waited on %v", described, media.asked)
 		}
 	}
+}
+
+// shape is the request's last turn as the model reads it: its text, with each
+// media part as {bytes}, so where a picture sits among the words shows.
+func shape(req llm.Request) string {
+	var b strings.Builder
+	for _, p := range req.Turns[len(req.Turns)-1].Content.Parts {
+		switch p.Kind {
+		case otogi.PartMedia:
+			b.WriteString("{" + string(p.Media.Source.Inline) + "}")
+		case otogi.PartText:
+			b.WriteString(p.Text)
+		}
+	}
+	return b.String()
+}
+
+// A reply to a described picture the recent chat shows: the line keeps the
+// description, and the ID for an agent that can use it, and the picture
+// follows its element once, as itself. A kept sticker keeps its number.
+func TestRepliedToDescribedPicture(t *testing.T) {
+	d := newDescriber()
+	d.kept["cat"] = mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a cat", ID: "bbbbbb"}
+	d.kept["eku"] = mediasvc.Description{Kind: mediasvc.KindMeme, Summary: "Eku喵喵叫", Sticker: 3, ID: "aaaaaa"}
+	tail := "\n" + `<msg id="2" time="` + at(2) + `" from="Bob">so</msg>` + "\n</chat>\n<answer>\n" +
+		`<msg id="3" time="` + at(3) + `" from="Alice" reply_to="1">otogi, what is this?</msg>` + "\n</answer>"
+	line := func(body string) string {
+		return "<chat>\n" + `<msg id="1" time="` + at(1) + `" from="Bob">` + body + "</msg>" + tail
+	}
+	for _, c := range []struct {
+		name    string
+		profile ProfileConfig
+		pic     string
+		want    string
+	}{
+		{"examine", seeing(examiner("otogi")), "cat", line(`<photo id="bbbbbb">a cat</photo>{bytes of cat}`)},
+		{"resend", seeing(resenderProfile("otogi")), "cat", line(`<photo id="bbbbbb">a cat</photo>{bytes of cat}`)},
+		{"no tools", mediaProfile(false), "cat", line(`<photo>a cat</photo>{bytes of cat}`)},
+		{"kept sticker", seeing(examiner("otogi")), "eku", line(`<sticker number="3">Eku喵喵叫</sticker>{bytes of eku}`)},
+	} {
+		h := newHarnessWith(t, map[string]any{mediasvc.Service: d, mediasvc.StickersService: newStickerBox()}, c.profile)
+		h.mustHandle(h.message("Bob", "", withParts("", photo(c.pic))))
+		h.mustHandle(h.message("Bob", "so"))
+		h.mustHandle(h.message("Alice", "otogi, what is this?", replyingTo("m1")))
+		req := h.llm["otogi"].requests[0]
+		if got := shape(req); got != c.want || mediaParts(req) != 1 {
+			t.Errorf("%s: %d media parts; request:\n%s\nwant:\n%s", c.name, mediaParts(req), got, c.want)
+		}
+	}
+}
+
+// A replied-to picture that cannot be given has one element, with its
+// description and why, and no picture.
+func TestRepliedToPictureNotGiven(t *testing.T) {
+	big := photo("cat")
+	big.Media.ByteSize = 1 << 40
+	for _, c := range []struct {
+		name     string
+		pic      otogi.Part
+		fetchErr error
+		note     string
+	}{
+		{"fetch fails", photo("cat"), context.Canceled, "could not be loaded"},
+		{"too large", big, nil, "too large to show"},
+	} {
+		d := newDescriber()
+		d.kept["cat"] = mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a cat", ID: "bbbbbb"}
+		h := newHarnessWith(t, map[string]any{mediasvc.Service: d, mediasvc.StickersService: newStickerBox()}, seeing(examiner("otogi")))
+		h.fetchErr = c.fetchErr
+		h.mustHandle(h.message("Bob", "", withParts("", c.pic)))
+		h.mustHandle(h.message("Alice", "otogi, what is this?", replyingTo("m1")))
+		req := h.llm["otogi"].requests[0]
+		want := "<chat>\n" + `<msg id="1" time="` + at(1) + `" from="Bob"><photo id="bbbbbb" note="` + c.note + `">a cat</photo></msg>` + "\n</chat>\n<answer>\n" +
+			`<msg id="2" time="` + at(2) + `" from="Alice" reply_to="1">otogi, what is this?</msg>` + "\n</answer>"
+		if got := shape(req); got != want || mediaParts(req) != 0 {
+			t.Errorf("%s: %d media parts; request:\n%s\nwant:\n%s", c.name, mediaParts(req), got, want)
+		}
+	}
+}
+
+func seeing(p ProfileConfig) ProfileConfig {
+	p.Media.AsText = false
+	return p
 }
