@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -82,19 +83,19 @@ func (m *Module) awaitDescription(ctx context.Context, from otogi.Destination, m
 	return m.describer.Describe(ctx, from, md)
 }
 
-// describedPart is media given to the model as its description, waiting
+// describedPart is media given to the model as its description element, waiting
 // until until at most; the media itself is not sent. Without a description,
 // it is named by its kind, and why is recorded as chat.media_skipped. With
 // ids, the description shows its media's ID.
 func (m *Module) describedPart(ctx context.Context, from otogi.Destination, md otogi.Media, until time.Time, ids bool) otogi.Message {
-	if t, ok := transcribed(md, 0); ok {
-		return otogi.TextMessage(t)
+	if md.Transcript != "" {
+		return otogi.TextMessage(mediaElement(md, nil, 0, ids, ""))
 	}
 	d, err := m.awaitDescription(ctx, from, md, until)
 	if err != nil {
 		return m.undescribed(ctx, from, md, err)
 	}
-	return otogi.TextMessage(descriptionText(md, d, 0, ids))
+	return otogi.TextMessage(mediaElement(md, &d, 0, ids, ""))
 }
 
 // keptPart is an older message's media given to the model as its kept
@@ -103,8 +104,8 @@ func (m *Module) describedPart(ctx context.Context, from otogi.Destination, md o
 // a description, it is named by its kind, and why is recorded. With ids,
 // the description shows its media's ID.
 func (m *Module) keptPart(ctx context.Context, from otogi.Destination, md otogi.Media, ids bool) otogi.Message {
-	if t, ok := transcribed(md, 0); ok {
-		return otogi.TextMessage(t)
+	if md.Transcript != "" {
+		return otogi.TextMessage(mediaElement(md, nil, 0, ids, ""))
 	}
 	d, ok, err := m.describer.Lookup(ctx, from, md)
 	switch {
@@ -113,21 +114,94 @@ func (m *Module) keptPart(ctx context.Context, from otogi.Destination, md otogi.
 	case !ok:
 		return m.undescribed(ctx, from, md, errNotKept)
 	}
-	return otogi.TextMessage(descriptionText(md, d, 0, ids))
+	return otogi.TextMessage(mediaElement(md, &d, 0, ids, ""))
 }
 
 // errNotKept reports quoted media the media module has no description of.
 var errNotKept = errors.New("no description kept")
 
-// undescribed names media by its kind, recording why it went without a
+// undescribed gives media as an empty element named by its kind, recording why it went without a
 // description as chat.media_skipped.
 func (m *Module) undescribed(ctx context.Context, from otogi.Destination, md otogi.Media, err error) otogi.Message {
-	word := mediaWord(md)
-	m.host.Logger().WarnContext(ctx, "chat: media not described", "media", word, "error", err)
+	m.host.Logger().WarnContext(ctx, "chat: media not described", "media", mediaWord(md), "error", err)
 	m.host.Record(ctx, otogi.Record{Kind: "chat.media_skipped", Outcome: "skipped", Payload: map[string]any{
 		"reason": "not described", "from": from, "source": md.Source.Kind, "url": md.Source.URL, "locator": md.Source.Locator,
 		"bytes": md.ByteSize, "error": err.Error()}})
-	return otogi.TextMessage("[" + word + "]")
+	return otogi.TextMessage(mediaElement(md, nil, 0, false, ""))
+}
+
+// mediaXML is mediaText's XML form: each media of a transcript line as an
+// element, joined.
+func (m *Module) mediaXML(ctx context.Context, from otogi.Destination, media []otogi.Media, described, ids bool, limit int) string {
+	elements := make([]string, 0, len(media))
+	for _, md := range media {
+		var d *mediasvc.Description
+		if md.Transcript == "" && described && m.describer != nil {
+			kept, ok, err := m.describer.Lookup(ctx, from, md)
+			if err != nil {
+				m.host.Logger().WarnContext(ctx, "chat: reading a media description", "error", err)
+			}
+			if ok {
+				d = &kept
+			}
+		}
+		elements = append(elements, mediaElement(md, d, limit, ids, ""))
+	}
+	return strings.Join(elements, " ")
+}
+
+// mediaElement is media as an element: <photo id="2ce7ad" kind="screenshot">
+// summary<text>…</text></photo>, named as mediaWord names it without the
+// length, which is an attribute, m:ss. d is nil for media not described,
+// and note is "" unless it is too large to show or could not be loaded. A
+// kept sticker is <sticker number="3">. A kind is written when it differs
+// from the element's name, as the element alone would lose it. Text is cut
+// as clip cuts it, to limit.
+func mediaElement(md otogi.Media, d *mediasvc.Description, limit int, ids bool, note string) string {
+	name, _, _ := strings.Cut(mediaWord(md), " ")
+	var attrs, body strings.Builder
+	attr := func(k, v string) { attrs.WriteString(" " + k + `="` + xmlAttr.Replace(v) + `"`) }
+	child := func(tag, text string) {
+		body.WriteString("<" + tag + ">" + xmlText.Replace(clip(text, limit)) + "</" + tag + ">")
+	}
+	switch {
+	case md.Transcript != "":
+		child("said", md.Transcript)
+	case d != nil && d.Sticker != 0:
+		attr("number", strconv.Itoa(d.Sticker))
+		body.WriteString(xmlText.Replace(d.Summary))
+	case d != nil:
+		if ids && d.ID != "" {
+			attr("id", d.ID)
+		}
+		if d.Kind != "" && d.Kind != mediasvc.KindOther && string(d.Kind) != name {
+			attr("kind", string(d.Kind))
+		}
+		body.WriteString(xmlText.Replace(d.Summary))
+		if d.Text != "" {
+			tag := "text"
+			if d.Kind == mediasvc.KindVideo {
+				tag = "said"
+			}
+			child(tag, d.Text)
+		}
+	}
+	if md.Duration > 0 {
+		s := int(md.Duration.Round(time.Second) / time.Second)
+		attr("length", fmt.Sprintf("%d:%02d", s/60, s%60))
+	}
+	if note != "" {
+		attr("note", note)
+	}
+	if body.Len() == 0 {
+		return "<" + name + attrs.String() + "/>"
+	}
+	return "<" + name + attrs.String() + ">" + body.String() + "</" + name + ">"
+}
+
+// stickerElement is a sticker an agent sent, as what it shows.
+func stickerElement(shown string) string {
+	return "<sticker>" + xmlText.Replace(shown) + "</sticker>"
 }
 
 // descriptionText writes a description in brackets: [sticker: a cat eating
