@@ -164,7 +164,7 @@ func TestLabelsStayWithOperators(t *testing.T) {
 			t.Errorf("request %d:\n%s", i, all)
 		}
 	}
-	if first := lastUserText(requests[0]); !strings.Contains(first, `<person name="Bob">runs the group</person>`) || !strings.Contains(first, `reply_to="`) {
+	if first := lastUserText(requests[0]); !strings.Contains(first, `<person name="Bob">runs the group</person>`) || !strings.Contains(first, `<msg id="1" time="`+at(1)+`" from="Eve">a question</msg>`) || !strings.Contains(first, `from="苗润 (45)" reply_to="1">otogi, answer her</msg>`) {
 		t.Fatalf("the first request lacks the notes or the quote:\n%s", first)
 	}
 }

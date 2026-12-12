@@ -267,6 +267,24 @@ func TestReplyXMLQuote(t *testing.T) {
 	}
 }
 
+// The sender of a quote on a line of the chat is named in the request, so
+// their note on the people list is given with it.
+func TestReplyXMLQuotedSenderIsKnown(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, ProfileConfig{Name: "otogi", Keywords: []string{"otogi"}, Provider: "otogi", Model: "m", Context: ptr(1)})
+	h.know(PersonConfig{User: "telegram:user:Bob", Note: "runs the group"})
+	h.mustHandle(h.message("Bob", "the meeting is at 3"))
+	h.mustHandle(h.message("Eve", "something", replyingTo("m1")))
+	h.mustHandle(h.message("Alice", "otogi, what now?"))
+	got := lastUserText(h.llm["otogi"].requests[0])
+	if want := "<people>\n<person name=\"Bob\">runs the group</person>\n</people>\n\n<chat>\n"; !strings.HasPrefix(got, want) {
+		t.Errorf("request does not start with %q:\n%s", want, got)
+	}
+	if want := `from="Eve"><quote time="` + at(1) + `" from="Bob">the meeting is at 3</quote>something</msg>`; !strings.Contains(got, want) {
+		t.Errorf("request lacks %q:\n%s", want, got)
+	}
+}
+
 func TestReplyXMLQuoteGone(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

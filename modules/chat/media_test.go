@@ -176,16 +176,31 @@ func TestDescriptionsInTheTranscript(t *testing.T) {
 
 	req := h.llm["otogi"].requests[0]
 	text := lastUserText(req)
-	for _, want := range []string{`from="Bob"><photo kind="sticker">a cat eating watermelon, content</photo></msg>`, `from="Bob">and this <photo/></msg>`, `reply_to="1"`} {
-		if !strings.Contains(text, want) {
-			t.Errorf("request lacks %q:\n%s", want, text)
-		}
+	// The picture replied to, which the recent chat shows, is given as
+	// itself, once, in its own message, not as its description.
+	want := "<chat>\n" +
+		`<msg id="1" time="` + at(1) + `" from="Bob"><photo></photo></msg>` + "\n" +
+		`<msg id="2" time="` + at(2) + `" from="Bob">and this <photo/></msg>` + "\n</chat>\n<answer>\n" +
+		`<msg id="3" time="` + at(3) + `" from="Alice" reply_to="1">otogi, what are these?</msg>` + "\n</answer>"
+	if text != want {
+		t.Errorf("request:\n%s\nwant:\n%s", text, want)
+	}
+	if n := mediaParts(req); n != 1 || strings.Contains(text, "a cat eating watermelon") {
+		t.Fatalf("%d media parts, want the picture replied to once and not its description:\n%s", n, text)
+	}
+
+	// With as_text it is the description.
+	h = newHarnessWith(t, map[string]any{mediasvc.Service: newDescriber()}, mediaProfile(true))
+	h.mustHandle(h.message("Bob", "", withParts("", photo("cat"))))
+	h.mustHandle(h.message("Alice", "otogi, what is this?", replyingTo("m1")))
+	req = h.llm["otogi"].requests[0]
+	if want := `from="Bob"><photo kind="sticker">a cat eating watermelon, content</photo></msg>`; mediaParts(req) != 0 || !strings.Contains(lastUserText(req), want) {
+		t.Fatalf("as_text: %d media parts, want %q:\n%s", mediaParts(req), want, lastUserText(req))
 	}
 }
 
 // Without as_text, a reply to a picture the request does not show has it
-// given as itself, in the quote; one the chat shows has the picture's
-// description there, and no quote.
+// given as itself, in the quote.
 func TestQuotedPictureIsGivenAsItself(t *testing.T) {
 	p := mediaProfile(false)
 	p.Context = ptr(1)
@@ -207,7 +222,20 @@ func TestKeptStickerInTheChat(t *testing.T) {
 	h := newHarnessWith(t, map[string]any{mediasvc.Service: d}, mediaProfile(false))
 	h.mustHandle(h.message("Bob", "", withParts("", photo("eku"))))
 	h.mustHandle(h.message("Alice", "otogi, what is that?"))
-	if text := lastUserText(h.llm["otogi"].requests[0]); !strings.Contains(text, `from="Bob"><photo number="3">Eku喵喵叫</photo></msg>`) {
+	if text := lastUserText(h.llm["otogi"].requests[0]); !strings.Contains(text, `from="Bob"><sticker number="3">Eku喵喵叫</sticker></msg>`) {
+		t.Fatalf("request:\n%s", text)
+	}
+}
+
+// A kept sticker is a sticker whatever role it arrived with, and its text
+// comes after its summary.
+func TestKeptStickerWithTextInTheChat(t *testing.T) {
+	d := newDescriber()
+	d.kept["eku"] = mediasvc.Description{Kind: mediasvc.KindMeme, Summary: "summary", Text: "喵喵叫", Sticker: 3}
+	h := newHarnessWith(t, map[string]any{mediasvc.Service: d}, mediaProfile(false))
+	h.mustHandle(h.message("Bob", "", withParts("", photo("eku")))) // photo is an image
+	h.mustHandle(h.message("Alice", "otogi, what is that?"))
+	if text := lastUserText(h.llm["otogi"].requests[0]); !strings.Contains(text, `from="Bob"><sticker number="3">summary<text>喵喵叫</text></sticker></msg>`) {
 		t.Fatalf("request:\n%s", text)
 	}
 }
@@ -292,6 +320,34 @@ func TestAsTextQuoteDoesNotWait(t *testing.T) {
 	}
 	if skipped["reason"] != "not described" || skipped["error"] != errNotKept.Error() {
 		t.Fatalf("chat.media_skipped = %v", skipped)
+	}
+}
+
+// The same holds when the quoted message is in the recent chat: only looked
+// up, and read as its description, with no quote.
+func TestAsTextRepliedToInTheChatDoesNotWait(t *testing.T) {
+	d := newDescriber()
+	d.block = true
+	h := newHarnessWith(t, map[string]any{mediasvc.Service: d}, mediaProfile(true))
+	h.mustHandle(h.message("Bob", "", withParts("", photo("dog"))))
+	h.mustHandle(h.message("Bob", "", withParts("", photo("cat"))))
+	d.asked = nil
+
+	start := time.Now()
+	h.mustHandle(h.message("Alice", "otogi, what is this?", replyingTo("m1")))
+	h.mustHandle(h.message("Alice", "otogi, and this?", replyingTo("m2")))
+	if took := time.Since(start); took > time.Duration(h.m.cfg.DescribeWait.Judge)/2 {
+		t.Fatalf("replies to recent media took %v", took)
+	}
+	if len(d.asked) != 0 {
+		t.Fatalf("waited on the replied-to media %v", d.asked)
+	}
+	first, second := h.llm["otogi"].requests[0], h.llm["otogi"].requests[1]
+	if want := `<msg id="1" time="` + at(1) + `" from="Bob"><photo/></msg>`; mediaParts(first) != 0 || !strings.Contains(lastUserText(first), want) || strings.Contains(lastUserText(first), "<quote") {
+		t.Fatalf("an undescribed picture replied to: %d media parts, want %q and no quote:\n%s", mediaParts(first), want, lastUserText(first))
+	}
+	if want := `<msg id="2" time="` + at(2) + `" from="Bob"><photo kind="sticker">a cat eating watermelon, content</photo></msg>`; mediaParts(second) != 0 || !strings.Contains(lastUserText(second), want) {
+		t.Fatalf("a described picture replied to: %d media parts, want %q:\n%s", mediaParts(second), want, lastUserText(second))
 	}
 }
 

@@ -41,6 +41,15 @@ func TestRememberAskedByInABatch(t *testing.T) {
 	if !strings.Contains(string(props["asked_by"]), `"enum":["Alice","Bob"]`) || !slices.Contains(required, "asked_by") {
 		t.Fatalf("asked_by %s, required %v", props["asked_by"], required)
 	}
+	var asked struct{ Description string }
+	if err := json.Unmarshal(props["asked_by"], &asked); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`⟦operator⟧ sent a message with operator="yes"`, `⟦group owner⟧ or ⟦group admin⟧ a message with role="owner" or role="admin"`} {
+		if !strings.Contains(asked.Description, want) {
+			t.Errorf("asked_by description %q lacks %q", asked.Description, want)
+		}
+	}
 	ctx := context.Background()
 	for _, by := range []string{`"Carol"`, `""`} {
 		if _, err := tool.Call(ctx, otogi.Event{}, json.RawMessage(`{"what":"Alice has an exam","class":"event","asked_by":`+by+`}`)); err == nil || !strings.Contains(err.Error(), "asked_by") {

@@ -45,6 +45,21 @@ func TestAgentLinesReadAsTheirAgent(t *testing.T) {
 	if !strings.Contains(req.System, "those from Otogi are yours") {
 		t.Fatalf("system %q", req.System)
 	}
+
+	// Outside the recent chat, the line is the quote, by its agent too.
+	h = newHarness(t,
+		ProfileConfig{Name: "otogi", Label: "Otogi", Keywords: []string{"otogi"}, Provider: "otogi", Model: "m", Context: ptr(1)},
+		ProfileConfig{Name: "sol", Label: "Sol", Keywords: []string{"sol"}, Provider: "sol", Model: "m"})
+	h.llm["sol"].responses = []llm.Response{answer("sun's out")}
+	h.mustHandle(h.message("Bob", "sol hi"))
+	said := h.streams[0]
+	h.echo(said)
+	h.mustHandle(h.message("Bob", "unrelated"))
+	h.mustHandle(h.message("Carol", "otogi is that so?", replyingTo(string(said.ref.SourceEvent))))
+	got = lastUserText(h.llm["otogi"].requests[0])
+	if want := `<msg id="2" time="` + at(4) + `" from="Carol"><quote time="` + at(2) + `" from="Sol" by="agent">sun's out</quote>otogi is that so?</msg>`; !strings.Contains(got, want) {
+		t.Fatalf("no %q in %q", want, got)
+	}
 }
 
 // A reply that showed only media is kept as the label alone and the media,

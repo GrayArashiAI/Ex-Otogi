@@ -81,7 +81,7 @@ func TestAReplySentWhileMessagesWaitedIsSeen(t *testing.T) {
 		got := lastUserText(h.llm["luna"].requests[1])
 		minute := last.OccurredAt.In(time.Local).Format("15:04")
 		want := fmt.Sprintf("<after>\n"+`<msg id="%d" time="%s" from="Luna" by="agent" reply_to="1">TM-62M holds 7.5 kg</msg>`+"\n</after>\n<answer>\n", c.reply, minute)
-		if !strings.Contains(got, want) || !strings.HasSuffix(got, ">"+c.asked[len(c.asked)-1]+"</msg>\n</answer>") {
+		if !strings.Contains(got, want) || !strings.HasSuffix(got, `from="Alice">`+c.asked[len(c.asked)-1]+"</msg>\n</answer>") {
 			t.Fatalf("%v: user turn %q", c.asked, got)
 		}
 		if i, j := strings.Index(got, "<chat>"), strings.Index(got, "<after>"); i < 0 || i > j {
