@@ -40,10 +40,10 @@ type resender struct {
 func (r *resender) tool() llm.Tool {
 	return llm.NewEndingTool(llm.Function{
 		Name: resendTool,
-		Description: `Send a picture or animation of this chat again when someone asks for it, named as the chat shows it: the ID after # in its brackets, as "#2ce7ad". ` +
+		Description: `Send a picture or animation of this chat again when someone asks for it, named as the chat shows it: the id of its element, such as 2ce7ad. ` +
 			"It goes as a message of its own after what you wrote. This ends your reply: write anything you want to say before calling it. One picture or sticker per reply.",
 		Parameters: json.RawMessage(`{"type":"object","properties":{` +
-			`"id":{"type":"string","description":"the picture's ID as the chat shows it, \"#\" and six letters and digits"}},"required":["id"]}`),
+			`"id":{"type":"string","description":"the id of the picture's element, six letters and digits such as 2ce7ad"}},"required":["id"]}`),
 	}, func(ctx context.Context, _ otogi.Event, args json.RawMessage) (any, error) {
 		var in struct {
 			ID string `json:"id"`
@@ -73,7 +73,7 @@ func (r *resender) original(ctx context.Context, id string) (sent, shown otogi.M
 	}
 	h := mediaID.FindStringSubmatch(id)
 	if h == nil {
-		return sent, shown, "", fmt.Errorf(`%q: want the ID as the chat shows it, as "#2ce7ad"`, id)
+		return sent, shown, "", fmt.Errorf(`%q: want the id of its element, such as 2ce7ad`, id)
 	}
 	shown, ok, err := r.look.find(ctx, h[1])
 	if err != nil {

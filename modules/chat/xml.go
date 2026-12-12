@@ -37,9 +37,10 @@ type xmlMsg struct {
 	tag      string   // a memory request's person tag, such as "p1"
 	replyTo  int      // the id of the message it replies to; 0 writes none
 	answer   bool
-	source   string  // its source ID, to number replies; not written
-	replied  string  // the source ID it replies to, "" for none; not written
-	quote    *xmlMsg // the message it replies to, when not in the request
+	source   string       // its source ID, to number replies; not written
+	replied  string       // the source ID it replies to, "" for none; not written
+	quote    *xmlMsg      // the message it replies to, when not in the request
+	shown    []shownMedia // for a quote, its media as the model got them
 	body     otogi.Message
 }
 
@@ -157,26 +158,6 @@ func (c *chatXML) number() {
 		for i := range list {
 			if list[i].replied != "" {
 				list[i].replyTo = ids[list[i].replied]
-			}
-		}
-	}
-}
-
-// showQuoted gives a message that a message to answer replies to, when the
-// request shows it and so leaves its quote out, the quote's body: the media
-// it holds as they are, not as text. The quote's text is the message's own.
-func (c *chatXML) showQuoted() {
-	for _, from := range [][]xmlMsg{c.before, c.answer, c.after} {
-		for _, x := range from {
-			if x.quote == nil || x.replyTo == 0 {
-				continue
-			}
-			for _, list := range [][]xmlMsg{c.before, c.answer, c.after} {
-				for i := range list {
-					if list[i].id == x.replyTo && !list[i].answer {
-						list[i].body = x.quote.body
-					}
-				}
 			}
 		}
 	}

@@ -40,8 +40,9 @@ type noter struct {
 }
 
 // asker is a sender of the messages a reply answers: name is the name with the
-// mark of the operator, group owner or admin the request shows them by, which
-// tells apart senders of the same name; plain is as an entry's text names them.
+// mark of the operator, group owner or admin, which the asked_by choices show
+// (the request itself shows operator and role attributes) to tell apart
+// senders of the same name; plain is as an entry's text names them.
 type asker struct {
 	id, name, plain string
 }

@@ -135,19 +135,25 @@ func (m *Module) undescribed(ctx context.Context, from otogi.Destination, md oto
 func (m *Module) mediaXML(ctx context.Context, from otogi.Destination, media []otogi.Media, described, ids bool, limit int) string {
 	elements := make([]string, 0, len(media))
 	for _, md := range media {
-		var d *mediasvc.Description
-		if md.Transcript == "" && described && m.describer != nil {
-			kept, ok, err := m.describer.Lookup(ctx, from, md)
-			if err != nil {
-				m.host.Logger().WarnContext(ctx, "chat: reading a media description", "error", err)
-			}
-			if ok {
-				d = &kept
-			}
-		}
-		elements = append(elements, mediaElement(md, d, limit, ids, ""))
+		elements = append(elements, m.describedElement(ctx, from, md, described, ids, limit, ""))
 	}
 	return strings.Join(elements, " ")
+}
+
+// describedElement is one media of a transcript line as an element, with its
+// kept description when described, and note if it has one.
+func (m *Module) describedElement(ctx context.Context, from otogi.Destination, md otogi.Media, described, ids bool, limit int, note string) string {
+	var d *mediasvc.Description
+	if md.Transcript == "" && described && m.describer != nil {
+		kept, ok, err := m.describer.Lookup(ctx, from, md)
+		if err != nil {
+			m.host.Logger().WarnContext(ctx, "chat: reading a media description", "error", err)
+		}
+		if ok {
+			d = &kept
+		}
+	}
+	return mediaElement(md, d, limit, ids, note)
 }
 
 // mediaElement is media as an element: <photo id="2ce7ad" kind="screenshot">

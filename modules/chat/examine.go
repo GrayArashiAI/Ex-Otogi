@@ -23,7 +23,7 @@ import (
 const examineTool = "examine_media"
 
 var (
-	mediaID       = regexp.MustCompile(`^#([0-9a-f]{6})$`)
+	mediaID       = regexp.MustCompile(`^#?([0-9a-f]{6})$`)
 	stickerNumber = regexp.MustCompile(`^sticker ([1-9][0-9]{0,8})$`)
 )
 
@@ -41,9 +41,9 @@ func (l *looker) tool() llm.Tool {
 	return llm.NewTool(llm.Function{
 		Name: examineTool,
 		Description: `Look again at a picture, animation, or video in this chat, to answer what its description leaves out: what exactly something is, a detail, a size, small text. ` +
-			`Name it as the chat shows it: the ID after # in its brackets, as "#2ce7ad", or a kept sticker as "sticker 3". You get back what the media model sees; then write your reply.`,
+			`Name it as the chat shows it: the id of its element, such as 2ce7ad, or a kept sticker shown as <sticker number="3"> as "sticker 3". You get back what the media model sees; then write your reply.`,
 		Parameters: json.RawMessage(`{"type":"object","properties":{` +
-			`"id":{"type":"string","description":"the media's ID as the chat shows it, \"#\" and six letters and digits, or \"sticker N\""},` +
+			`"id":{"type":"string","description":"the id of the media's element, six letters and digits such as 2ce7ad, or \"sticker N\" for a kept sticker"},` +
 			`"question":{"type":"string","description":"what to look for, in full"}},"required":["id","question"]}`),
 	}, func(ctx context.Context, _ otogi.Event, args json.RawMessage) (any, error) {
 		var in struct {
@@ -89,7 +89,7 @@ func (l *looker) examine(ctx context.Context, id, question string) (string, erro
 		}
 		md = found
 	} else {
-		return "", fmt.Errorf(`%q: want the ID as the chat shows it, as "#2ce7ad", or "sticker 3"`, id)
+		return "", fmt.Errorf(`%q: want the id of its element, such as 2ce7ad, or "sticker 3"`, id)
 	}
 	answer, err := l.m.describer.Examine(ctx, to, md, question)
 	if errors.Is(err, mediasvc.ErrNotKept) {

@@ -101,8 +101,8 @@ func (m *Module) respond(ctx context.Context, inv otogi.Invocation, a ask, until
 		named = append(inRecent, named...)
 	}
 	chat.number()
-	if p.Media == nil || !p.Media.AsText {
-		chat.showQuoted()
+	if err := m.showQuoted(ctx, e.Destination(), p, &chat); err != nil {
+		return "", err
 	}
 	if err := m.quoteGone(ctx, e.Destination(), p, &chat, &named); err != nil {
 		return "", err
@@ -507,13 +507,17 @@ func (m *Module) userContent(ctx context.Context, e otogi.Event, inv otogi.Invoc
 				}
 				q.Media = nil
 				if qx, err := m.lineMsg(ctx, to, q, lineView{}); err == nil && (len(qx.body.Parts) > 0 || len(media) > 0) {
+					var shown []shownMedia
 					for _, md := range media {
 						if asText {
 							qx.body = llm.Join(qx.body, m.keptPart(ctx, to, md, p.ids()))
-						} else {
-							qx.body = llm.Join(qx.body, m.mediaPart(ctx, inv, to, md))
+							continue
 						}
+						sh := m.loadMedia(ctx, inv, to, md)
+						qx.body = llm.Join(qx.body, sh.message(md))
+						shown = append(shown, sh)
 					}
+					qx.shown = shown
 					if !q.Outgoing {
 						named = append(named, sender{q.ActorID, q.ActorName, q.ActorRole})
 					}
@@ -559,6 +563,9 @@ type lineView struct {
 	cut            bool
 	limit          int
 	addressees     *profile
+	// shown is the line's media as the model gets them, in order, each
+	// followed by its picture when there is one; nil for none.
+	shown []shownMedia
 }
 
 // lineMsg is a transcript line as a message: its sender as said finds them,
@@ -585,20 +592,67 @@ func (m *Module) lineMsg(ctx context.Context, to otogi.Destination, l line, v li
 	if v.cut {
 		text = cut(text)
 	}
-	var parts []string
+	var parts []otogi.Message
+	add := func(msg otogi.Message) {
+		if len(parts) > 0 {
+			parts = append(parts, otogi.TextMessage(" "))
+		}
+		parts = append(parts, msg)
+	}
 	if text != "" {
-		parts = append(parts, xmlText.Replace(text))
+		add(otogi.TextMessage(xmlText.Replace(text)))
 	}
 	switch {
 	case l.Sticker != "":
-		parts = append(parts, stickerElement(l.Sticker))
+		add(otogi.TextMessage(stickerElement(l.Sticker)))
+	case len(v.shown) > 0:
+		for i, md := range l.Media {
+			sh := shownMedia{}
+			if i < len(v.shown) {
+				sh = v.shown[i]
+			}
+			add(otogi.TextMessage(m.describedElement(ctx, to, md, v.described, v.ids, v.limit, sh.note)))
+			if sh.part != nil {
+				parts = append(parts, *sh.part)
+			}
+		}
 	case len(l.Media) > 0:
-		parts = append(parts, m.mediaXML(ctx, to, l.Media, v.described, v.ids, v.limit))
+		add(otogi.TextMessage(m.mediaXML(ctx, to, l.Media, v.described, v.ids, v.limit)))
 	}
 	if len(parts) > 0 {
-		x.body = otogi.TextMessage(strings.Join(parts, " "))
+		x.body = concat(parts)
 	}
 	return x, nil
+}
+
+// showQuoted gives the message each message to answer replies to, when the
+// request shows it among the recent messages and so leaves its quote out, the
+// pictures its quote carries: that message keeps its line as any has it, each
+// media's element followed by the media itself, or by nothing when the
+// element says it could not be given.
+func (m *Module) showQuoted(ctx context.Context, to otogi.Destination, p *profile, c *chatXML) error {
+	for _, x := range c.answer {
+		if x.quote == nil || len(x.quote.shown) == 0 || x.replyTo == 0 {
+			continue
+		}
+		i := slices.IndexFunc(c.before, func(t xmlMsg) bool { return t.id == x.replyTo })
+		if i < 0 {
+			continue
+		}
+		l, found, err := m.store.message(ctx, to, x.replied)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		shown, err := m.lineMsg(ctx, to, l, lineView{described: p.Media != nil, ids: p.ids(), limit: m.cfg.DescribedText, shown: x.quote.shown})
+		if err != nil {
+			return err
+		}
+		c.before[i].body = shown.body
+	}
+	return nil
 }
 
 // quoteGone gives each message of the chat that replies to one the request
@@ -634,40 +688,59 @@ func (m *Module) quoteGone(ctx context.Context, to otogi.Destination, p *profile
 // maxMedia is the largest media part shown to the model, in bytes.
 func (m *Module) maxMedia() int64 { return int64(m.cfg.MaxMediaMB) << 20 }
 
+// shownMedia is media as the model gets it: its picture, or, when that could
+// not be given, why not.
+type shownMedia struct {
+	part *otogi.Message // the media as a part; nil when none
+	note string         // why part is nil, "" for media the platform transcribed
+}
+
+// message is the media on its own: its picture in an element of its kind, or
+// an element saying why there is none.
+func (s shownMedia) message(md otogi.Media) otogi.Message {
+	if s.part == nil {
+		return otogi.TextMessage(mediaElement(md, nil, 0, false, s.note))
+	}
+	name, _, _ := strings.Cut(mediaWord(md), " ")
+	return concat([]otogi.Message{otogi.TextMessage("<" + name + ">"), *s.part, otogi.TextMessage("</" + name + ">")})
+}
+
 // mediaPart fetches media for the model, or describes it when it is too
-// large or cannot be fetched. Media the platform transcribed goes as its
-// transcript instead: QQ's voice comes as SILK, which is not among the audio
-// formats Gemini lists.
+// large or cannot be fetched.
 func (m *Module) mediaPart(ctx context.Context, inv otogi.Invocation, from otogi.Destination, media otogi.Media) otogi.Message {
+	return m.loadMedia(ctx, inv, from, media).message(media)
+}
+
+// loadMedia fetches media for the model. Media the platform transcribed
+// comes without a part, as its transcript instead: QQ's voice comes as SILK,
+// which is not among the audio formats Gemini lists.
+func (m *Module) loadMedia(ctx context.Context, inv otogi.Invocation, from otogi.Destination, media otogi.Media) shownMedia {
 	if media.Transcript != "" {
-		return otogi.TextMessage(mediaElement(media, nil, 0, false, ""))
+		return shownMedia{}
 	}
 	word := mediaWord(media)
-	skipped := func(reason string, err error, size int64) {
+	skipped := func(reason, note string, err error, size int64) shownMedia {
 		m.host.Logger().Warn("chat: media left out", "reason", reason, "media", word, "bytes", size, "error", err)
 		payload := map[string]any{"reason": reason, "from": from, "source": media.Source.Kind, "url": media.Source.URL, "locator": media.Source.Locator, "bytes": size, "limit": m.maxMedia()}
 		if err != nil {
 			payload["error"] = err.Error()
 		}
 		m.host.Record(ctx, otogi.Record{Kind: "chat.media_skipped", Outcome: "skipped", Payload: payload})
+		return shownMedia{note: note}
 	}
 	if media.ByteSize > m.maxMedia() {
-		skipped("too large", nil, media.ByteSize)
-		return otogi.TextMessage(mediaElement(media, nil, 0, false, "too large to show"))
+		return skipped("too large", "too large to show", nil, media.ByteSize)
 	}
 	data, err := media.Source.Inline, error(nil)
 	if media.Source.Kind != otogi.MediaSourceInline {
 		data, err = inv.FetchMedia(ctx, from, media.Source)
 	}
 	if err != nil || int64(len(data)) > m.maxMedia() {
-		skipped("could not be loaded", err, int64(len(data)))
-		return otogi.TextMessage(mediaElement(media, nil, 0, false, "could not be loaded"))
+		return skipped("could not be loaded", "could not be loaded", err, int64(len(data)))
 	}
 	media.Source = otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: data}
 	media.ByteSize = int64(len(data))
-	name, _, _ := strings.Cut(word, " ")
-	part := otogi.Message{Roots: []otogi.PartID{"m"}, Parts: []otogi.Part{{ID: "m", Kind: otogi.PartMedia, Media: &media}}}
-	return concat([]otogi.Message{otogi.TextMessage("<" + name + ">"), part, otogi.TextMessage("</" + name + ">")})
+	return shownMedia{part: &otogi.Message{Roots: []otogi.PartID{"m"}, Parts: []otogi.Part{{ID: "m", Kind: otogi.PartMedia, Media: &media}}}}
 }
 
 // contextLines is the chat's recent messages up to until, when the reply
