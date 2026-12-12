@@ -28,7 +28,10 @@ type provider struct {
 	errFor    func(llm.Request) error // when set and it returns an error, the request fails with it
 	requests  []llm.Request
 	before    func(n int) // when set, runs before the nth request is answered, and may block it
+	runsNone  bool        // it runs no built-in tool, as an OpenAI-compatible service without server_tools
 }
+
+func (p *provider) RunsBuiltin(string) bool { return !p.runsNone }
 
 func (p *provider) Generate(_ context.Context, req llm.Request, partial func(otogi.Message) error) (llm.Response, error) {
 	p.mu.Lock()

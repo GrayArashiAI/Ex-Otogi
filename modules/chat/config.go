@@ -88,8 +88,8 @@ type ProfileConfig struct {
 	OwnFormat     bool          `json:"own_format,omitempty" doc:"The system prompt does not say how to format a reply, leaving it to the agent's own: it asks neither for Markdown nor, with plain text, for plain text. What the model writes is still read as Markdown unless plain text is on."`
 	Context       *int          `json:"context,omitempty" minimum:"0" default:"30" doc:"How many recent chat messages the agent sees; 0 for none."`
 	MaxTurns      int           `json:"max_turns,omitempty" minimum:"1" default:"40" doc:"How many turns of a thread are sent, newest kept."`
-	Tools         []string      `json:"tools,omitempty" enum:"web_search,url_context,code_execution" doc:"Built-in tools the agent uses everywhere: web_search, the provider's search (cited Google Search on Gemini, multi-step on DeepSeek); url_context reads linked pages (Gemini, DeepSeek); code_execution runs code (Gemini). For any other provider, search has other models run web_search and url_context. Module tools: Tools, below."`
-	Search        *SearchConfig `json:"search,omitempty" doc:"Have other models answer web_search and url_context, for a provider without them, such as an OpenAI-compatible service other than DeepSeek: the agent gets them as functions, web_search and read_page, which the first of steps to answer runs with its own built-in search or page reading. They are then not sent to the provider, and judge.brief looks things up with them. Needs web_search or url_context in tools."`
+	Tools         []string      `json:"tools,omitempty" enum:"web_search,url_context,code_execution" doc:"Built-in tools the agent uses everywhere: web_search, the provider's search (cited Google Search on Gemini, multi-step on DeepSeek); url_context reads linked pages (Gemini, DeepSeek); code_execution runs code (Gemini). An OpenAI-compatible service runs only what its server_tools lists; saving an agent whose provider does not run a tool here is refused, except web_search and url_context that search answers. Only Gemini runs code_execution. Module tools: Tools, below."`
+	Search        *SearchConfig `json:"search,omitempty" doc:"Have other models answer web_search and url_context, for a provider without them, such as an OpenAI-compatible service other than DeepSeek: the agent gets them as functions, web_search and read_page, which the first of steps to answer runs with its own built-in search or page reading. They are then not sent to the provider, and judge.brief looks things up with them. Needs web_search or url_context in tools; each step must run what it answers, or saving is refused."`
 	MaxToolRounds int           `json:"max_tool_rounds,omitempty" minimum:"1" default:"8" doc:"The most rounds of tool calls in one reply."`
 	Judge         *JudgeConfig  `json:"judge,omitempty" doc:"Has the decision service judge, in groups, the messages no keyword, reply, or mention triggers. Needs the decision module."`
 	Media         *MediaConfig  `json:"media,omitempty" doc:"Use the media module's descriptions: in the recent messages, the quoted message, and the wake judgment, and, with as_text, in place of the current message's media. Needs the media module, with the agent's chats on its describe list."`
@@ -184,7 +184,7 @@ const defaultExamineTimeout = time.Minute
 // SearchConfig has other models answer an agent's web_search and
 // url_context.
 type SearchConfig struct {
-	Steps   []SearchStep   `json:"steps" minItems:"1" ordered:"true" doc:"The models that search and read pages, tried in order: when one fails, is blocked, or answers nothing, the next is tried. Each needs web_search built in, and url_context for read_page: Gemini models have both."`
+	Steps   []SearchStep   `json:"steps" minItems:"1" ordered:"true" doc:"The models that search and read pages, tried in order: when one fails, is blocked, or answers nothing, the next is tried. Saving is refused unless each runs web_search, and url_context for read_page: Gemini models run both."`
 	Timeout otogi.Duration `json:"timeout,omitempty" default:"1m" doc:"The longest one search or reading may take, every step tried included; past it, the agent is told it failed."`
 }
 
@@ -653,7 +653,28 @@ func (c *Config) profiles(providers func(string) (llm.Provider, error)) ([]*prof
 			if !s.web && !s.read {
 				refuse(".search", errors.New("needs web_search or url_context in tools, to answer"))
 			}
+			for j, st := range s.steps {
+				for _, need := range []struct {
+					name string
+					on   bool
+				}{{llm.BuiltinWebSearch, s.web}, {llm.BuiltinURLContext, s.read}} {
+					if need.on && st.provider != nil && !runsBuiltin(st.provider, need.name) {
+						refuse(fmt.Sprintf(".search.steps[%d].provider", j), fmt.Errorf("provider %q does not run %s", st.Provider, need.name))
+					}
+				}
+			}
 			p.search = s
+		}
+		if err == nil {
+			for _, t := range p.builtins {
+				switch {
+				case runsBuiltin(provider, t.Builtin):
+				case t.Builtin == llm.BuiltinCodeExecution:
+					refuse(".tools", fmt.Errorf("%s: provider %q does not run it", t.Builtin, pc.Provider))
+				default:
+					refuse(".tools", fmt.Errorf("%s: provider %q does not run it; set search to have other models answer it", t.Builtin, pc.Provider))
+				}
+			}
 		}
 		if mc := pc.Memory; mc != nil {
 			mem := &memoryOf{memoryModel: memoryModel{provider: provider, model: pc.Model, thinking: cmp.Or(mc.Thinking, defaultMemoryThinking)}, batch: cmp.Or(mc.Batch, defaultMemoryBatch)}
@@ -724,4 +745,11 @@ func (p *profile) keyword(text string) bool {
 
 func cjk(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+}
+
+// runsBuiltin says whether the provider runs the built-in tool itself; one
+// that does not say runs none.
+func runsBuiltin(p llm.Provider, name string) bool {
+	r, ok := p.(llm.BuiltinRunner)
+	return ok && r.RunsBuiltin(name)
 }
