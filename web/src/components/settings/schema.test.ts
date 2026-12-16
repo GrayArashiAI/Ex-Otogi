@@ -2,17 +2,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 // Node runs this file as it is, so the import names the file.
 import {
+  badges,
   changes,
   check,
+  claimed,
   clean,
+  groupSlug,
+  groupsOf,
+  itemOf,
   itemTitle,
   type JSONSchema,
   label,
+  moduleKeys,
   noun,
   pathLabel,
   placeholder,
   removedFrom,
+  resolve,
   schemaAt,
+  shared,
+  summaryList,
   swapped,
   validate,
 } from "./schema.ts";
@@ -256,4 +265,91 @@ test("schemaAt follows a path through lists, references, and maps", () => {
   assert.deepEqual(schemaAt(root, "headers.accept"), { type: "string" });
   assert.equal(schemaAt(root, "profiles[0].nothing"), undefined);
   assert.equal(schemaAt(root, "profiles[0].context.more"), undefined);
+});
+
+const grouped: JSONSchema = {
+  type: "object",
+  "x-order": ["max_media_mb", "profiles", "people", "stray"],
+  properties: {
+    max_media_mb: { type: "integer", "x-group": "Media" },
+    profiles: { type: "array", "x-summary": ["model"], "x-key": "name", items: { $ref: "#/$defs/Agent" } },
+    people: { type: "array", items: { type: "object" } },
+    stray: { type: "string", "x-group": "Nowhere" },
+  },
+  $defs: {
+    Agent: {
+      type: "object",
+      required: ["name"],
+      "x-order": ["name", "label", "judge", "split", "tools", "media", "unset"],
+      properties: {
+        name: { type: "string", "x-group": "Identity and triggers", "x-group-doc": "Who it is." },
+        label: { type: "string", "x-group": "Identity and triggers" },
+        judge: { type: "object", properties: { wake: { type: "number" } }, "x-group": "Group chats" },
+        split: { type: "object", properties: { max: { type: "integer" } }, "x-group": "Replies" },
+        tools: { type: "array", items: { type: "string" }, "x-group": "Replies" },
+        media: {
+          type: "object",
+          properties: { a: { type: "boolean" } },
+          "x-group": "Media",
+          "x-group-doc": "Pictures.",
+        },
+        unset: { type: "object", properties: { a: { type: "boolean" } }, "x-group": "Media" },
+      },
+    },
+  },
+};
+const agent = resolve(grouped, { $ref: "#/$defs/Agent" });
+
+test("groupsOf is one untitled group without x-group, and cuts runs by title with their docs", () => {
+  assert.deepEqual(groupsOf(root, root), [{ title: "", keys: Object.keys(root.properties ?? {}) }]);
+  assert.deepEqual(groupsOf(grouped, agent), [
+    { title: "Identity and triggers", doc: "Who it is.", keys: ["name", "label"] },
+    { title: "Group chats", keys: ["judge"] },
+    { title: "Replies", keys: ["split", "tools"] },
+    { title: "Media", doc: "Pictures.", keys: ["media", "unset"] },
+  ]);
+});
+
+test("groupSlug makes an anchor", () => {
+  assert.equal(groupSlug("Identity and triggers"), "group-identity-and-triggers");
+});
+
+test("shared merges module fields into item groups and moduleKeys keeps the rest", () => {
+  assert.deepEqual(
+    [...shared(grouped, agent)],
+    [
+      ["Identity and triggers", []],
+      ["Group chats", []],
+      ["Replies", []],
+      ["Media", ["max_media_mb"]],
+    ],
+  );
+  assert.deepEqual(moduleKeys(grouped, agent), ["profiles", "people", "stray"]);
+  assert.equal(summaryList(grouped, grouped), "profiles");
+  assert.equal(summaryList(root, root), undefined);
+});
+
+test("badges name the optional blocks an item has set", () => {
+  const value = { name: "Eku", judge: { wake: 1 }, split: { max: 3 }, tools: ["a"], media: undefined };
+  assert.deepEqual(badges(grouped, agent, value), ["Group chats", "Split"]);
+});
+
+test("claimed names the lists a prefix claims", () => {
+  const lists = ["tools:notes", "tools:todou", "Luna"];
+  assert.deepEqual(claimed({ "x-lists": "tools:" }, lists), ["tools:notes", "tools:todou"]);
+  assert.deepEqual(claimed({}, lists), []);
+});
+
+test("itemOf reads in, item, and new", () => {
+  assert.deepEqual(itemOf({ in: "profiles", item: "Eku" }), { list: "profiles", item: "Eku" });
+  assert.deepEqual(itemOf({ in: "profiles", new: 3 }), { list: "profiles", index: 3 });
+  assert.equal(itemOf({ item: "Eku" }), undefined);
+  assert.equal(itemOf({ in: "profiles", new: -1 }), undefined);
+  assert.equal(itemOf({ in: "profiles", new: 1.5 }), undefined);
+  assert.equal(itemOf({ person: "x", list: "Luna" } as never), undefined);
+});
+
+test("profiles are agents", () => {
+  assert.equal(label("profiles"), "Agents");
+  assert.equal(noun(label("profiles")), "agent");
 });

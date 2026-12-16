@@ -37,6 +37,17 @@ export type JSONSchema = {
   "x-images"?: string;
   /** x-ordered marks a list whose order is what the module does with it. */
   "x-ordered"?: boolean;
+  /** x-group is the title of the group a field belongs to; a group runs
+   * over the fields beside each other that share it. */
+  "x-group"?: string;
+  /** x-group-doc is the sentence under a group's title, on its first field. */
+  "x-group-doc"?: string;
+  /** x-summary lists the fields of a list's items shown on each item's row. */
+  "x-summary"?: string[];
+  /** x-requires is the module, or module/list, a field's feature needs. */
+  "x-requires"?: string;
+  /** x-lists is the prefix of the names of the allowlists a field claims. */
+  "x-lists"?: string;
 };
 
 export type Kind = "string" | "integer" | "number" | "boolean" | "array" | "map" | "object";
@@ -64,6 +75,7 @@ export function properties(s: JSONSchema): [string, JSONSchema][] {
 // has no titles, so openai, a map of services, and the lists of accounts
 // are named here, and in titles the keys that name a tool or a service.
 const titles: Record<string, string> = {
+  profiles: "Agents",
   cli: "todou CLI",
 };
 
@@ -315,4 +327,85 @@ export function changes(before: unknown, after: unknown, path = ""): Change[] {
     }).flat();
   }
   return same(before, after) ? [] : [{ path, from: before, to: after }];
+}
+
+/** A Group is a run of fields sharing x-group; title "" is the fields before any group. */
+export type Group = { title: string; doc?: string; keys: string[] };
+
+/** groupsOf splits an object schema's properties, in x-order, into groups. */
+export function groupsOf(root: JSONSchema, s: JSONSchema): Group[] {
+  const groups: Group[] = [];
+  for (const [key, prop] of properties(resolve(root, s))) {
+    const title = prop["x-group"] ?? "";
+    const last = groups.at(-1);
+    if (last && last.title === title) {
+      last.keys.push(key);
+      continue;
+    }
+    const doc = prop["x-group-doc"];
+    groups.push(doc ? { title, doc, keys: [key] } : { title, keys: [key] });
+  }
+  return groups;
+}
+
+/** groupSlug is the anchor of a group: "group-" + its title in lowercase, non-alphanumerics as "-". */
+export function groupSlug(title: string): string {
+  return `group-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+}
+
+/** summaryList is the property of an object schema holding the x-summary list, if any. */
+export function summaryList(root: JSONSchema, s: JSONSchema): string | undefined {
+  return properties(resolve(root, s)).find(([, prop]) => prop["x-summary"])?.[0];
+}
+
+/** shared maps each group title of the item schema to the module-level keys whose x-group is that title. */
+export function shared(root: JSONSchema, item: JSONSchema): Map<string, string[]> {
+  const module = properties(root);
+  return new Map(
+    groupsOf(root, item).map(({ title }) => [
+      title,
+      module.filter(([, prop]) => prop["x-group"] === title).map(([key]) => key),
+    ]),
+  );
+}
+
+/** moduleKeys are the module-level keys not shown on item pages: no x-group, or an x-group no item group has. */
+export function moduleKeys(root: JSONSchema, item: JSONSchema): string[] {
+  const titles = new Set(groupsOf(root, item).map((g) => g.title));
+  return properties(root)
+    .filter(([, prop]) => !prop["x-group"] || !titles.has(prop["x-group"]))
+    .map(([key]) => key);
+}
+
+/** badges names the optional object fields an item has set: its group's title when the block is the whole group, else the field's label. */
+export function badges(root: JSONSchema, item: JSONSchema, value: Record<string, unknown>): string[] {
+  const s = resolve(root, item);
+  const groups = groupsOf(root, s);
+  return properties(s).flatMap(([key, prop]) => {
+    const v = value[key];
+    const set = kindOf(resolve(root, prop)) === "object" && v !== undefined && v !== null;
+    if (!set || s.required?.includes(key)) return [];
+    const group = groups.find((g) => g.keys.includes(key));
+    return group?.title && group.keys.length === 1 ? [group.title] : [label(key)];
+  });
+}
+
+/** claimed returns the allowlist names a field's x-lists prefix claims. */
+export function claimed(s: JSONSchema, lists: string[]): string[] {
+  const prefix = s["x-lists"];
+  return prefix ? lists.filter((name) => name.startsWith(prefix)) : [];
+}
+
+/** itemOf reads the settings search: { list, item } for a saved item, { list, index } for an unsaved one, from the params in, item, and new. */
+export function itemOf(search: { in?: string; item?: string; new?: number }):
+  | {
+      list: string;
+      item?: string;
+      index?: number;
+    }
+  | undefined {
+  if (!search.in) return undefined;
+  if (search.item) return { list: search.in, item: search.item };
+  if (Number.isInteger(search.new) && (search.new as number) >= 0) return { list: search.in, index: search.new };
+  return undefined;
 }
