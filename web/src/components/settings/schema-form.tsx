@@ -73,12 +73,13 @@ export function controlId(id: string, path: string): string {
  * path to move the focus to its control. It also keeps which items were
  * added since the form last started over from a revision (see settle):
  * the others are saved, and a saved item's key cannot change. */
-export function useReveal(id: string) {
+export function useReveal(id: string, here = "") {
   const [open, setOpenPaths] = useState<ReadonlySet<string>>(new Set());
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
-  const [target, setTarget] = useState<{ path: string } | null>(null);
+  const [target, setTarget] = useState<{ path: string; at: string } | null>(null);
+  // here is the page being shown; a target on another page waits for it.
   useEffect(() => {
-    if (!target) return;
+    if (!target || target.at !== here) return;
     // A path without a control of its own, such as a required object, is its nearest row's.
     let path = target.path;
     let control = document.getElementById(controlId(id, path));
@@ -88,7 +89,8 @@ export function useReveal(id: string) {
     }
     control?.focus({ preventScroll: true });
     control?.scrollIntoView({ block: "center" });
-  }, [target, id]);
+    setTarget(null);
+  }, [target, id, here]);
   return {
     open,
     setOpen: (path: string, on: boolean) =>
@@ -113,10 +115,11 @@ export function useReveal(id: string) {
       setOpenPaths((paths) => swapped(paths, list, a, b));
       setAdded((paths) => swapped(paths, list, a, b));
     },
-    reveal: (path: string) => {
+    /** reveal opens the items around a path and focuses its control, once the page given by at, by default this one, shows it. */
+    reveal: (path: string, at = here) => {
       const around = [...path.matchAll(/\[\d+\]/g)].map((m) => path.slice(0, m.index + m[0].length));
       setOpenPaths((paths) => new Set([...paths, ...around]));
-      setTarget({ path });
+      setTarget({ path, at });
     },
   };
 }
@@ -259,7 +262,10 @@ export function GroupCard({
           const set = field.state.value !== undefined;
           return (
             <Card id={anchor} className={cardClass}>
-              <CardHeader title={title} description={group.doc ?? prop.description ?? resolve(root, prop).description}>
+              <CardHeader
+                title={title}
+                description={[group.doc, prop.description ?? resolve(root, prop).description].filter(Boolean).join(" ")}
+              >
                 <Switch
                   id={controlId(prefix, name)}
                   aria-label={`Use ${title.toLowerCase()}`}
@@ -1064,7 +1070,7 @@ function Tags({
 }
 
 /** RowProblems says how many problems the fields inside a row have. */
-function RowProblems({ count }: { count: number }) {
+export function RowProblems({ count }: { count: number }) {
   return (
     <span className="flex flex-none items-center gap-1 font-normal text-destructive-foreground text-xs">
       <CircleAlert className="size-3.5" />

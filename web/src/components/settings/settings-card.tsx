@@ -46,12 +46,14 @@ import {
   itemTitle,
   type JSONSchema,
   type Problem,
+  pageKey,
+  pageOf,
   pathLabel,
   properties,
   validate,
 } from "./schema";
 import { controlId, GroupNav, SchemaFields, SettingsContext, type SettingsForm, useReveal } from "./schema-form";
-import type { Adding } from "./settings-search";
+import type { Adding, SettingsSearch } from "./settings-search";
 
 type Current = Schemas["SettingsOutputBody"];
 type Revision = Schemas["Revision"];
@@ -78,8 +80,9 @@ type Add = { adding?: Adding; onAdded?: () => void };
 /** Page is what a settings card shows in place of its fields' groups, for a
  * module whose settings have pages of their own: all of it inside the one
  * form, so the edits, the save bar, and the leave confirmation are shared by
- * its pages. top comes above the card's header, and after below the save bar. */
-type Page = { top?: ReactNode; body?: ReactNode; after?: ReactNode };
+ * its pages. top comes above the card's header. at is the page being
+ * shown, and go changes it, for a problem on another page to be shown. */
+type Page = { top?: ReactNode; body?: ReactNode; at?: SettingsSearch; go?: (search: SettingsSearch) => void };
 
 /** SettingsCard edits the settings of a module or of a section: Save reviews
  * what changes, then saves it as a new revision, which the bot applies at
@@ -91,7 +94,8 @@ export function SettingsCard({
   onAdded,
   top,
   body,
-  after,
+  at,
+  go,
   ...how
 }: { of: Subject } & How & Add & Page) {
   const queryClient = useQueryClient();
@@ -126,7 +130,8 @@ export function SettingsCard({
         onAdded={onAdded}
         top={top}
         body={body}
-        after={after}
+        at={at}
+        go={go}
       />
     );
   }
@@ -174,7 +179,8 @@ function SettingsEditor({
   onAdded,
   top,
   body,
-  after,
+  at,
+  go,
 }: {
   of: Subject;
   effect: string;
@@ -198,7 +204,8 @@ function SettingsEditor({
   const form = useForm({ defaultValues: (base.settings ?? {}) as Record<string, unknown> });
   const values = useStore(form.store, (s) => s.values);
   const fieldMeta = useStore(form.store, (s) => s.fieldMeta as Record<string, { isTouched: boolean } | undefined>);
-  const { reveal, ...view } = useReveal(id);
+  const here = pageKey(at ?? {});
+  const { reveal: show, ...view } = useReveal(id, here);
 
   const cleaned = useMemo(() => clean(root, values), [root, values]);
   const was = useMemo(() => clean(root, current.settings ?? {}), [root, current]);
@@ -213,6 +220,12 @@ function SettingsEditor({
   const problems = [...standing, ...invalid.filter((p) => attempted || fieldMeta[p.path]?.isTouched)];
   const summary = [...standing, ...(attempted ? invalid : [])];
   const dirty = diff.length > 0;
+  /** reveal goes to the page that shows a field, if it is not the one shown, and focuses it there. */
+  const reveal = (path: string) => {
+    const to = at && go ? pageOf(root, values, path, at) : at;
+    if (to && go && pageKey(to) !== here) go(to);
+    show(path, to ? pageKey(to) : here);
+  };
   const stale = current !== base;
   // A section the bot reads when it starts is only saved; anything else is applied by saving.
   const verb = applies === "restart" ? "Save" : "Apply";
@@ -525,7 +538,6 @@ function SettingsEditor({
           {top}
           {header}
           {editor}
-          {after}
           {dialogs}
         </div>
       ) : (

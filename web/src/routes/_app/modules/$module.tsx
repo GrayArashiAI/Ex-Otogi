@@ -79,7 +79,7 @@ function ModulePage() {
           </div>
         </div>
       )}
-      {m.problem && !item && (
+      {m.problem && (
         <Notice className="mt-6" title="Its settings do not build">
           <p className="mt-0.5">{m.problem}</p>
         </Notice>
@@ -129,6 +129,8 @@ function ModuleSettings({
           adding={adding}
           onAdded={onAdded}
           top={item && <ItemTop module={m.id} sel={item} />}
+          at={search}
+          go={go}
           body={<PagedBody module={m} sel={item} go={go} activity={<Activity module={m} />} />}
         />
       </div>

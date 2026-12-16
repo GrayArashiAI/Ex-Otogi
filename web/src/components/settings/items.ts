@@ -42,3 +42,10 @@ export function covered(chats: string[], other: string[]): number {
 export function indexOfKey(items: unknown[], keyField: string, key: string): number {
   return items.findIndex((v) => record(v)[keyField] === key);
 }
+
+/** coverage says how many of the chats an item answers in, n of total, another module's list covers. */
+export function coverage(n: number, total: number, one: string): string {
+  return total === 0
+    ? `This ${one} answers in no chats yet.`
+    : `Covers ${n} of the ${total} chat${total === 1 ? "" : "s"} this ${one} answers in.`;
+}

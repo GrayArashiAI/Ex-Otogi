@@ -16,6 +16,7 @@ import {
   listTarget,
   moduleKeys,
   noun,
+  pageOf,
   pathLabel,
   placeholder,
   removedFrom,
@@ -417,4 +418,28 @@ test("listTarget lands a list a module-level field claims in that group of an ag
     hash: "group-tools",
   });
   assert.deepEqual(listTarget(claiming, settings, "outside:x"), { hash: "list-outside:x" });
+});
+
+test("pageOf finds the page that shows a field", () => {
+  const settings = { profiles: [{ name: "Luna" }, { name: "Eku" }, { name: "" }] };
+  // A field under an item is on that item's page, saved by its key, unsaved by its place.
+  assert.deepEqual(pageOf(grouped, settings, "profiles[1].judge.wake", {}), { in: "profiles", item: "Eku" });
+  assert.deepEqual(pageOf(grouped, settings, "profiles[2].name", {}), { in: "profiles", new: 2 });
+  assert.deepEqual(pageOf(grouped, settings, "profiles[2].name", { in: "profiles", new: 2 }), {
+    in: "profiles",
+    new: 2,
+  });
+  // A field shown on every item's page is on the one being read, else the first.
+  assert.deepEqual(pageOf(grouped, settings, "max_media_mb", {}), { in: "profiles", item: "Luna" });
+  assert.deepEqual(pageOf(grouped, settings, "max_media_mb", { in: "profiles", item: "Eku" }), {
+    in: "profiles",
+    item: "Eku",
+  });
+  assert.deepEqual(pageOf(grouped, settings, "max_media_mb", { in: "profiles", new: 2 }), { in: "profiles", new: 2 });
+  assert.deepEqual(pageOf(grouped, { profiles: [] }, "max_media_mb", {}), {});
+  // The rest is the module's page, from any page.
+  assert.deepEqual(pageOf(grouped, settings, "people[0].name", { in: "profiles", item: "Eku" }), {});
+  assert.deepEqual(pageOf(grouped, settings, "stray", { in: "profiles", item: "Eku" }), {});
+  assert.deepEqual(pageOf(grouped, settings, "profiles", { in: "profiles", item: "Eku" }), {});
+  assert.deepEqual(pageOf(root, {}, "judge.rules", {}), {});
 });

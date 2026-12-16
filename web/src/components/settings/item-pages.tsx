@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { listMeta, moduleMeta, moduleState } from "@/lib/meta";
 import { cn, textLink } from "@/lib/utils";
 import { allowlistQuery, modulesQuery } from "@/queries/modules";
-import { andList, covered, indexOfKey, summaryOf, titleOf } from "./items";
+import { andList, coverage, covered, indexOfKey, summaryOf, titleOf } from "./items";
 import {
   badges,
   blank,
@@ -35,7 +35,17 @@ import {
   shared,
   summaryList,
 } from "./schema";
-import { cardClass, FieldList, GroupCard, GroupNav, InGroups, Row, SectionNav, useSettings } from "./schema-form";
+import {
+  cardClass,
+  FieldList,
+  GroupCard,
+  GroupNav,
+  InGroups,
+  Row,
+  RowProblems,
+  SectionNav,
+  useSettings,
+} from "./schema-form";
 import { itemAddress, newItemAddress, type SettingsSearch } from "./settings-search";
 
 type Module = Schemas["Module"];
@@ -162,7 +172,7 @@ export function PagedBody({
 
 /** ListPage is the module's page: its items, then the rest of its settings. */
 function ListPage({ module, go, activity }: { module: Module; go: Go; activity: ReactNode }) {
-  const { root, form, forget, swap, add, added } = useSettings();
+  const { root, form, forget, swap, add, added, problems } = useSettings();
   const a = useAgents(undefined);
   const ordered = a.listSchema["x-ordered"];
   const rest = useMemo(() => {
@@ -197,7 +207,12 @@ function ListPage({ module, go, activity }: { module: Module; go: Go; activity: 
                 const value = record(v);
                 const key = typeof value[a.keyField] === "string" ? (value[a.keyField] as string) : "";
                 const unsaved = !key || added.has(`${a.list}[${i}]`);
-                const chats = module.allowlists.find((l) => l.name === key)?.chats;
+                // An item not saved has no list, whatever its name is now.
+                const chats = unsaved ? undefined : module.allowlists.find((l) => l.name === key)?.chats;
+                const path = `${a.list}[${i}]`;
+                const inside = problems.filter(
+                  (p) => p.path === path || p.path.startsWith(`${path}.`) || p.path.startsWith(`${path}[`),
+                );
                 const title = titleOf(a.keyField, value) ?? `New ${a.one}`;
                 return (
                   // biome-ignore lint/suspicious/noArrayIndexKey: items have no identity until named
@@ -215,17 +230,18 @@ function ListPage({ module, go, activity }: { module: Module; go: Go; activity: 
                             <span className="ml-2 font-mono font-normal text-muted-foreground text-xs">{key}</span>
                           )}
                         </span>
-                        <span className="block truncate font-mono text-muted-foreground text-xs">
+                        <span className="block wrap-anywhere font-mono text-muted-foreground text-xs">
                           {summaryOf(summary, value).join(" · ")}
                         </span>
+                        <span className="mt-1 flex flex-wrap gap-1 empty:hidden">
+                          {badges(root, a.item, value).map((b) => (
+                            <Badge key={b} variant="outline">
+                              {b}
+                            </Badge>
+                          ))}
+                        </span>
                       </span>
-                      <span className="flex flex-wrap justify-end gap-1">
-                        {badges(root, a.item, value).map((b) => (
-                          <Badge key={b} variant="outline">
-                            {b}
-                          </Badge>
-                        ))}
-                      </span>
+                      {inside.length > 0 && <RowProblems count={inside.length} />}
                       {chats !== undefined && (
                         <span className="flex-none text-muted-foreground text-xs tabular">
                           {chats} {chats === 1 ? "chat" : "chats"}
@@ -343,7 +359,8 @@ function ItemPage({ module, sel }: { module: Module; sel: NonNullable<Selection>
     });
   const ownProps = a.item.properties ?? {};
   const rootProps = root.properties ?? {};
-  const own = module.allowlists.find((l) => l.name === a.key);
+  // An item not saved has no list, whatever its name is now.
+  const own = a.unsaved ? undefined : module.allowlists.find((l) => l.name === a.key);
   return (
     <InGroups value>
       <div className="xl:grid xl:grid-cols-[11rem_minmax(0,1fr)] xl:gap-6">
@@ -399,8 +416,7 @@ function ItemPage({ module, sel }: { module: Module; sel: NonNullable<Selection>
 function Needs({ module, requires, own, one }: { module: string; requires: string; own?: string; one: string }) {
   const [needed, list] = requires.split("/");
   const { data: modules } = useSuspenseQuery(modulesQuery);
-  const target = modules.find((m) => m.id === needed);
-  const state = target ? moduleState(target) : ({ label: "Not built in", tone: "error" } as const);
+  const state = moduleState(modules.find((m) => m.id === needed) as Module);
   const title = moduleMeta(needed ?? "").title;
   return (
     <>
@@ -446,9 +462,7 @@ function Coverage({
   );
   return (
     <p className={cn("pb-3 text-xs", n < chats.length ? "text-warning-foreground" : "text-muted-foreground")}>
-      {chats.length === 0
-        ? `This ${one} answers in no chats yet.`
-        : `Covers ${n} of the ${chats.length} chats this ${one} answers in.`}
+      {coverage(n, chats.length, one)}
     </p>
   );
 }

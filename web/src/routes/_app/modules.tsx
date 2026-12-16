@@ -77,7 +77,6 @@ function Modules() {
                             params={{ module: m.id }}
                             search={to.search}
                             hash={to.hash}
-                            activeOptions={{ includeHash: true }}
                             className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring data-[status=active]:bg-accent/70 pointer-coarse:min-h-11"
                           >
                             <Tile tone={lm.tone} icon={lm.icon} size="sm" />

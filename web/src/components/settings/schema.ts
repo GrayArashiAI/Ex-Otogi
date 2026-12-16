@@ -440,3 +440,40 @@ export function listTarget(
   }
   return { hash: `list-${list}` };
 }
+
+/** pageOf is the search of the page that shows the field at a path, as the
+ * settings are: the page of the item a path is under, saved by its key and
+ * unsaved by its place; for a field shown on every item's page, the page of
+ * the item being read, else the first item's; for the rest, the module's,
+ * which is the empty search. current is the search of the page being read. */
+export function pageOf(
+  root: JSONSchema,
+  settings: unknown,
+  path: string,
+  current: { in?: string; item?: string; new?: number },
+): { in?: string; item?: string; new?: number } {
+  const list = summaryList(root, root);
+  if (!list) return {};
+  const listSchema = resolve(root, root.properties?.[list] ?? {});
+  const keyField = listSchema["x-key"] ?? "name";
+  const values = ((settings as Record<string, unknown> | undefined)?.[list] as unknown[] | undefined) ?? [];
+  const at = (index: number) => {
+    if (current.in === list && current.new === index) return { in: list, new: index };
+    const key = (values[index] as Record<string, unknown> | null | undefined)?.[keyField];
+    return typeof key === "string" && key ? { in: list, item: key } : { in: list, new: index };
+  };
+  const under = new RegExp(`^${list}\\[(\\d+)\\]`).exec(path);
+  if (under) return at(Number(under[1]));
+  const key = path.split(/[.[]/)[0] ?? "";
+  if (moduleKeys(root, resolve(root, listSchema.items ?? {})).includes(key) || values.length === 0) return {};
+  const reading = itemOf(current);
+  if (reading?.list === list)
+    return reading.item !== undefined ? { in: list, item: reading.item } : { in: list, new: reading.index };
+  return at(0);
+}
+
+/** pageKey names the page a search addresses: the empty string for the module's. */
+export function pageKey(search: { in?: string; item?: string; new?: number }): string {
+  const item = itemOf(search);
+  return item ? `${item.list}/${item.item ?? item.index}` : "";
+}
