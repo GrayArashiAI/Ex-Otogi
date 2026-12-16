@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, Check, ChevronRight, CircleAlert, Lock, Plus, Trash2, X } from "lucide-react";
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useState } from "react";
+import { Card, CardHeader, CardInset } from "@/components/card";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
@@ -19,6 +20,9 @@ import { ModelNote, ModelPicker, ProviderNote, ProviderPicker, ThinkingNote, Thi
 import {
   blank,
   entrySchema,
+  type Group,
+  groupSlug,
+  groupsOf,
   itemTitle,
   type JSONSchema,
   kindOf,
@@ -133,25 +137,193 @@ export type Labelling = ReturnType<typeof labelling>;
 const describedBy = (a: Labelling, part: string) =>
   [a["aria-describedby"], `${a.id}-${part}`].filter(Boolean).join(" ");
 
-/** SchemaFields renders an object's fields, in the order of the type;
+/** SchemaFields renders an object's fields, in the order of the type; one
+ * group, or none titled, is a single list, and two or more are a card each.
  * locked names the one shown read-only: the key of a saved list item. */
 export function SchemaFields({ schema, path, locked }: { schema: JSONSchema; path: string; locked?: string }) {
   const { root } = useSettings();
   const s = resolve(root, schema);
+  const groups = groupsOf(root, s);
+  if (groups.length < 2) return <FieldList schema={s} path={path} locked={locked} />;
+  return (
+    <div className={cn("flex flex-col gap-4", path && "py-3.5")}>
+      {groups.map((g) => (
+        <GroupCard key={g.title} group={g} schema={s} path={path} locked={locked} />
+      ))}
+    </div>
+  );
+}
+
+function FieldList({
+  schema: s,
+  path,
+  locked,
+  keys,
+}: {
+  schema: JSONSchema;
+  path: string;
+  locked?: string;
+  keys?: string[];
+}) {
   const required = new Set(s.required ?? []);
   return (
     <div className="flex flex-col divide-y divide-border/70">
-      {properties(s).map(([key, prop]) => (
-        <SchemaField
-          key={key}
-          schema={prop}
-          name={path ? `${path}.${key}` : key}
-          title={label(key)}
-          required={required.has(key)}
-          locked={key === locked}
-        />
-      ))}
+      {properties(s)
+        .filter(([key]) => !keys || keys.includes(key))
+        .map(([key, prop]) => (
+          <SchemaField
+            key={key}
+            schema={prop}
+            name={path ? `${path}.${key}` : key}
+            title={label(key)}
+            required={required.has(key)}
+            locked={key === locked}
+          />
+        ))}
     </div>
+  );
+}
+
+/** blockOf is the key of the optional object that is the whole of a group: its switch is the group's. */
+export function blockOf(root: JSONSchema, s: JSONSchema, group: Group): string | undefined {
+  const key = group.keys.length === 1 ? group.keys[0] : undefined;
+  const prop = properties(s).find(([k]) => k === key)?.[1];
+  const block = key && prop && kindOf(resolve(root, prop)) === "object";
+  return block && !s.required?.includes(key) ? key : undefined;
+}
+
+/** soleScalar is the one field of an object that has just the one, if it is a single value. */
+function soleScalar(root: JSONSchema, s: JSONSchema) {
+  const props = properties(s);
+  if (props.length !== 1) return undefined;
+  const [key, prop] = props[0] ?? [];
+  if (!key || !prop) return undefined;
+  const field = resolve(root, prop);
+  if (["object", "array", "map"].includes(kindOf(field))) return undefined;
+  return { key, schema: field, doc: prop.description ?? field.description };
+}
+
+/** The scroll margin of a group's card clears what sticks above it: the group navigation, on narrow screens. */
+const cardClass = "scroll-mt-16 xl:scroll-mt-4";
+
+/** GroupCard is a group of an object's fields as a card; a group that is one optional block
+ * has the block's switch in its header, and the block's fields as its rows. */
+function GroupCard({
+  group,
+  schema: s,
+  path,
+  locked,
+}: {
+  group: Group;
+  schema: JSONSchema;
+  path: string;
+  locked?: string;
+}) {
+  const { root, form, id: prefix } = useSettings();
+  // Anchors are for the page's own groups, not those of each list item.
+  const anchor = path ? undefined : groupSlug(group.title);
+  const key = blockOf(root, s, group);
+  const prop = key ? properties(s).find(([k]) => k === key)?.[1] : undefined;
+  if (key && prop) {
+    const name = path ? `${path}.${key}` : key;
+    const title = group.title || label(key);
+    return (
+      <form.Field name={name}>
+        {(field: AnyFieldApi) => {
+          const set = field.state.value !== undefined;
+          return (
+            <Card id={anchor} className={cardClass}>
+              <CardHeader title={title} description={group.doc ?? prop.description ?? resolve(root, prop).description}>
+                <Switch
+                  id={controlId(prefix, name)}
+                  aria-label={`Use ${title.toLowerCase()}`}
+                  checked={set}
+                  onCheckedChange={(on) => field.handleChange(on ? {} : undefined)}
+                />
+              </CardHeader>
+              {set && (
+                <CardInset>
+                  <SchemaFields schema={prop} path={name} />
+                </CardInset>
+              )}
+            </Card>
+          );
+        }}
+      </form.Field>
+    );
+  }
+  return (
+    <Card id={anchor} className={cardClass}>
+      {group.title && <CardHeader title={group.title} description={group.doc} />}
+      <CardInset className={cn(!group.title && "mt-3.5")}>
+        <FieldList schema={s} path={path} locked={locked} keys={group.keys} />
+      </CardInset>
+    </Card>
+  );
+}
+
+/** GroupNav links to the cards of the groups of an object's fields, and marks
+ * the one in view; a group that is an optional block says whether it is on.
+ * Beside the cards from xl, above them, sticking to the top, below. */
+export function GroupNav({ schema }: { schema: JSONSchema }) {
+  const { root, form } = useSettings();
+  const s = resolve(root, schema);
+  const groups = groupsOf(root, s).filter((g) => g.title);
+  const slugs = groups.map((g) => groupSlug(g.title));
+  const [current, setCurrent] = useState(slugs[0]);
+  // "1" on, "0" off, "-" for a group that is not a block.
+  const states = useStore(form.store, (st) =>
+    groups
+      .map((g) => {
+        const key = blockOf(root, s, g);
+        return key ? (getBy(st.values, key) === undefined ? "0" : "1") : "-";
+      })
+      .join(""),
+  );
+  const list = slugs.join(" ");
+  useEffect(() => {
+    const ids = list.split(" ");
+    const seen = new Set<string>();
+    // The group in view is the first with any of it in the top part of the screen.
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting) seen.add(e.target.id);
+          else seen.delete(e.target.id);
+        }
+        const first = ids.find((id) => seen.has(id));
+        if (first) setCurrent(first);
+      },
+      { rootMargin: "-120px 0px -55% 0px" },
+    );
+    for (const id of ids) {
+      const card = document.getElementById(id);
+      if (card) observer.observe(card);
+    }
+    return () => observer.disconnect();
+  }, [list]);
+  return (
+    <nav
+      aria-label="Settings groups"
+      className="sticky top-0 z-10 mb-4 flex gap-1 overflow-x-auto bg-background/88 py-2 backdrop-blur-md xl:top-4 xl:mb-0 xl:flex-col xl:self-start xl:overflow-visible xl:bg-transparent xl:py-0 xl:backdrop-blur-none"
+    >
+      {groups.map((g, i) => (
+        <a
+          key={g.title}
+          href={`#${slugs[i]}`}
+          aria-current={slugs[i] === current ? "location" : undefined}
+          className={cn(
+            "flex flex-none items-center gap-2.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
+            slugs[i] === current && "bg-accent",
+          )}
+        >
+          <span className="flex-1 font-medium">{g.title}</span>
+          {states[i] !== "-" && (
+            <span className="text-muted-foreground text-xs">{states[i] === "1" ? "On" : "Off"}</span>
+          )}
+        </a>
+      ))}
+    </nav>
   );
 }
 
@@ -173,31 +345,74 @@ function SchemaField({ schema, name, title, required, locked }: FieldProps & { l
     .join("; ");
   const beside = useBeside(form, name, s);
   if (kind === "object") {
+    // A block of one value shows it beside the block's switch.
+    const sole = required ? undefined : soleScalar(root, s);
+    const soleName = sole && `${name}.${sole.key}`;
+    const soleError = problems.find((p) => p.path === soleName)?.message;
     return (
       <form.Field name={name}>
         {(field: AnyFieldApi) => {
           const set = required || field.state.value !== undefined;
+          const toggle = !required && (
+            <Switch
+              {...labelling(id, { doc, error })}
+              aria-labelledby={undefined}
+              aria-label={`Use ${title.toLowerCase()}`}
+              checked={set}
+              onCheckedChange={(on) => field.handleChange(on ? {} : undefined)}
+            />
+          );
           return (
             <Row
               id={id}
               title={title}
               required={required}
-              doc={doc}
-              error={error}
+              doc={
+                sole ? (
+                  <>
+                    {doc}
+                    <span className="block">
+                      {label(sole.key)}
+                      {sole.doc && `: ${sole.doc}`}
+                    </span>
+                  </>
+                ) : (
+                  doc
+                )
+              }
+              error={[error, soleError].filter(Boolean).join("; ")}
               block
               action={
-                !required && (
-                  <Switch
-                    {...labelling(id, { doc, error })}
-                    aria-labelledby={undefined}
-                    aria-label={`Use ${title.toLowerCase()}`}
-                    checked={set}
-                    onCheckedChange={(on) => field.handleChange(on ? {} : undefined)}
-                  />
+                sole && soleName ? (
+                  <div className="flex items-center gap-3">
+                    {/* A disabled fieldset disables the input inside it. */}
+                    <fieldset disabled={!set} className={cn("w-48 min-w-0 transition-opacity", !set && "opacity-50")}>
+                      <form.Field name={soleName}>
+                        {(inner: AnyFieldApi) => (
+                          <Control
+                            schema={sole.schema}
+                            value={inner.state.value}
+                            onChange={inner.handleChange}
+                            onBlur={inner.handleBlur}
+                            labelling={
+                              {
+                                ...labelling(controlId(prefix, soleName), { error: soleError }),
+                                "aria-labelledby": undefined,
+                                "aria-label": label(sole.key),
+                              } as unknown as Labelling
+                            }
+                          />
+                        )}
+                      </form.Field>
+                    </fieldset>
+                    {toggle}
+                  </div>
+                ) : (
+                  toggle
                 )
               }
             >
-              {set && (
+              {set && !sole && (
                 <div className="w-full border-l pl-4">
                   <SchemaFields schema={s} path={name} />
                 </div>
@@ -344,7 +559,7 @@ function Row({
   id: string;
   title: string;
   required?: boolean;
-  doc?: string;
+  doc?: ReactNode;
   /** note says more under the description, about the value as it is now. */
   note?: ReactNode;
   error?: string;

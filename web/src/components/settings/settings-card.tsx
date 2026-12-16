@@ -43,6 +43,7 @@ import {
   type Change,
   changes,
   clean,
+  groupsOf,
   itemTitle,
   type JSONSchema,
   type Problem,
@@ -50,7 +51,7 @@ import {
   properties,
   validate,
 } from "./schema";
-import { controlId, SchemaFields, SettingsContext, type SettingsForm, useReveal } from "./schema-form";
+import { controlId, GroupNav, SchemaFields, SettingsContext, type SettingsForm, useReveal } from "./schema-form";
 
 /** settingsSearch is what a settings page's address may carry: a person to
  * add to one of its lists naming people, as a chat's page sends them (see
@@ -345,84 +346,99 @@ function SettingsEditor({
     withResolver: true,
   });
 
-  return (
-    <Card>
-      <SettingsHeader of={of} current={current}>
-        <HistorySheet
-          of={of}
-          effect={effect}
-          applies={applies}
-          review={reviewed}
-          current={current}
-          unsaved={diff.length}
-          onRestored={(saved) => load(keep(saved))}
-        />
-      </SettingsHeader>
-      <form
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
-      >
-        {summary.length > 0 && (
-          <Notice
-            id={controlId(id, "")}
-            tabIndex={-1}
-            className="mx-3.5 mb-2.5 outline-none"
-            title={
-              standing.length > 0
-                ? "The bot refused these settings"
-                : `${count(summary.length, "field")} to fix before saving`
-            }
-          >
-            <ul className="mt-1 flex flex-col items-start gap-0.5">
-              {summary.map((p) => (
-                <li key={`${p.path} ${p.message}`} className="wrap-anywhere whitespace-pre-line">
-                  {p.path ? (
-                    <button
-                      type="button"
-                      className="rounded-sm text-left underline decoration-destructive/36 underline-offset-3 outline-none hover:decoration-destructive focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={() => reveal(p.path)}
-                    >
-                      <span className="font-medium text-foreground">{pathLabel(p.path)}</span>: {p.message}
-                    </button>
-                  ) : (
-                    p.message
-                  )}
-                </li>
-              ))}
-            </ul>
-          </Notice>
-        )}
-        <div className="mx-3.5 rounded-xl bg-background px-3.5 shadow-[0_0_0_1px_--theme(--color-black/6%)]">
-          <SettingsContext
-            value={{ form: form as unknown as SettingsForm, root, id, saved: base.settings, problems, reveal, ...view }}
-          >
-            <SchemaFields schema={root} path="" />
-          </SettingsContext>
-        </div>
-        <footer
-          className={cn(
-            "flex items-center justify-end gap-2 rounded-b-2xl px-4 py-3",
-            // With changes, the bar stays in reach while the card is on screen.
-            dirty &&
-              "sticky bottom-0 z-10 bg-card/88 shadow-[0_-1px_0_--theme(--color-black/6%)] backdrop-blur-md max-sm:pb-[max(--spacing(3),env(safe-area-inset-bottom))]",
-          )}
+  // Two or more groups: the settings are a card each, beside a navigation of them.
+  const grouped = groupsOf(root, root).length > 1;
+  const context = { form: form as unknown as SettingsForm, root, id, saved: base.settings, problems, reveal, ...view };
+  const header = (
+    <SettingsHeader of={of} current={current}>
+      <HistorySheet
+        of={of}
+        effect={effect}
+        applies={applies}
+        review={reviewed}
+        current={current}
+        unsaved={diff.length}
+        onRestored={(saved) => load(keep(saved))}
+      />
+    </SettingsHeader>
+  );
+  const editor = (
+    <form
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      {summary.length > 0 && (
+        <Notice
+          id={controlId(id, "")}
+          tabIndex={-1}
+          className={cn("outline-none", grouped ? "mb-4" : "mx-3.5 mb-2.5")}
+          title={
+            standing.length > 0
+              ? "The bot refused these settings"
+              : `${count(summary.length, "field")} to fix before saving`
+          }
         >
-          <span className="mr-auto text-muted-foreground text-sm tabular" aria-live="polite">
-            {dirty && count(diff.length, "unsaved change")}
-          </span>
-          {dirty && (
-            <Button variant="ghost" onClick={() => load(current)}>
-              Discard
-            </Button>
-          )}
-          <Button type="submit" variant={dirty ? "default" : "outline"} disabled={!dirty}>
-            Save…
+          <ul className="mt-1 flex flex-col items-start gap-0.5">
+            {summary.map((p) => (
+              <li key={`${p.path} ${p.message}`} className="wrap-anywhere whitespace-pre-line">
+                {p.path ? (
+                  <button
+                    type="button"
+                    className="rounded-sm text-left underline decoration-destructive/36 underline-offset-3 outline-none hover:decoration-destructive focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => reveal(p.path)}
+                  >
+                    <span className="font-medium text-foreground">{pathLabel(p.path)}</span>: {p.message}
+                  </button>
+                ) : (
+                  p.message
+                )}
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      )}
+      <SettingsContext value={context}>
+        {grouped ? (
+          <div className="xl:grid xl:grid-cols-[11rem_minmax(0,1fr)] xl:gap-6">
+            <GroupNav schema={root} />
+            <div className="min-w-0">
+              <SchemaFields schema={root} path="" />
+            </div>
+          </div>
+        ) : (
+          <div className="mx-3.5 rounded-xl bg-background px-3.5 shadow-[0_0_0_1px_--theme(--color-black/6%)]">
+            <SchemaFields schema={root} path="" />
+          </div>
+        )}
+      </SettingsContext>
+      <footer
+        className={cn(
+          "flex items-center justify-end gap-2 px-4 py-3",
+          grouped ? "mt-4 rounded-2xl" : "rounded-b-2xl",
+          // With changes, the bar stays in reach while the card is on screen.
+          dirty &&
+            "sticky bottom-0 z-10 bg-card/88 shadow-[0_-1px_0_--theme(--color-black/6%)] backdrop-blur-md max-sm:pb-[max(--spacing(3),env(safe-area-inset-bottom))]",
+        )}
+      >
+        <span className="mr-auto text-muted-foreground text-sm tabular" aria-live="polite">
+          {dirty && count(diff.length, "unsaved change")}
+        </span>
+        {dirty && (
+          <Button variant="ghost" onClick={() => load(current)}>
+            Discard
           </Button>
-        </footer>
-      </form>
+        )}
+        <Button type="submit" variant={dirty ? "default" : "outline"} disabled={!dirty}>
+          Save…
+        </Button>
+      </footer>
+    </form>
+  );
+  const dialogs = (
+    <>
       <Dialog open={review} onOpenChange={(open) => !open && setReview(false)}>
         <DialogPopup
           className="sm:max-w-xl"
@@ -498,6 +514,22 @@ function SettingsEditor({
           </DialogFooter>
         </DialogPopup>
       </Dialog>
+    </>
+  );
+  if (grouped) {
+    return (
+      <>
+        {header}
+        {editor}
+        {dialogs}
+      </>
+    );
+  }
+  return (
+    <Card>
+      {header}
+      {editor}
+      {dialogs}
     </Card>
   );
 }
