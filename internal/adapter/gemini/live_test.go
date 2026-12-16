@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"strconv"
@@ -257,4 +258,62 @@ func TestLiveDecide(t *testing.T) {
 	if !listed(decisions) || listed(language) {
 		t.Errorf("%s among decision models: %v; among language models: %v", model, listed(decisions), listed(language))
 	}
+}
+
+// showTool returns media with its output, for the model to look at.
+type showTool struct{ media otogi.Media }
+
+func (showTool) Function() llm.Function {
+	return llm.Function{Name: "show_item", Description: "Shows the item the user asks about.", Parameters: json.RawMessage(`{"type":"object"}`)}
+}
+
+func (s showTool) Call(context.Context, otogi.Event, json.RawMessage) (any, error) {
+	return llm.Shown{Output: map[string]any{"shown": true}, Media: []otogi.Media{s.media}}, nil
+}
+
+// testdata/blue.mp4 is 2 seconds of a 64x64 blue frame, made with:
+//
+//	ffmpeg -f lavfi -i color=c=blue:s=64x64:d=2:r=5 -c:v libx264 -pix_fmt yuv420p -crf 35 -preset veryslow -movflags +faststart blue.mp4
+func TestLiveFunctionResultMedia(t *testing.T) {
+	p, rec := liveProvider(t)
+	defer logRecords(t, rec)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	model := env("OTOGI_GEMINI_MODEL", "gemini-3.8-flash")
+
+	var jpg bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	for x := range 64 {
+		for y := range 64 {
+			img.Set(x, y, color.RGBA{R: 220, A: 255})
+		}
+	}
+	if err := jpeg.Encode(&jpg, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	video, err := os.ReadFile("testdata/blue.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(media otogi.Media, ask string) llm.RunResult {
+		t.Helper()
+		out, err := llm.Run(ctx, p, llm.Request{Model: model, Thinking: "low", Turns: []llm.Turn{userTurn(otogi.Part{Kind: otogi.PartText, Text: ask})}},
+			map[string]llm.Tool{"show_item": showTool{media}}, otogi.Event{}, llm.Limits{Rounds: 4, Reserve: 2}, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("reply %q", out.Reply.PlainText())
+		return out
+	}
+	t.Run("image", func(t *testing.T) {
+		out := run(otogi.Media{Role: otogi.MediaImage, MediaType: "image/jpeg", Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: jpg.Bytes()}},
+			"Call show_item, then say in one word the main colour of what it shows.")
+		if !strings.Contains(strings.ToLower(out.Reply.PlainText()), "red") {
+			t.Fatalf("the image did not reach the model: %q", out.Reply.PlainText())
+		}
+	})
+	t.Run("video", func(t *testing.T) {
+		run(otogi.Media{Role: otogi.MediaVideo, MediaType: "video/mp4", Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: video}},
+			"Call show_item, then say in one word the main colour of what it shows.")
+	})
 }

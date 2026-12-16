@@ -588,3 +588,56 @@ func TestRecordWireTools(t *testing.T) {
 		t.Fatalf("recorded tools = %s", data)
 	}
 }
+
+func inlineMedia(role otogi.MediaRole, mime string, data []byte) otogi.Media {
+	return otogi.Media{Role: role, MediaType: mime, Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: data}}
+}
+
+func TestToolResultWithMediaIsContentBlocks(t *testing.T) {
+	jpeg := []byte("\xff\xd8\xff\xe0jpeg")
+	mp4 := []byte("\x00\x00\x00\x18ftypmp42")
+	s := &server{responses: []func(http.ResponseWriter, *http.Request){stream(output, text("Done."), completed)}}
+	p, _ := newProvider(t, s)
+	native := `[{"arguments":{},"id":"c1","name":"look","type":"function_call"},{"arguments":{},"id":"c2","name":"add","type":"function_call"}]`
+	_, err := p.Generate(context.Background(), llm.Request{Model: "m", Turns: []llm.Turn{
+		userTurn(otogi.Part{Kind: otogi.PartText, Text: "go"}),
+		{Role: llm.RoleModel, Native: &llm.Native{Provider: "gemini", Data: json.RawMessage(native)}},
+		{Role: llm.RoleTool, Results: []llm.Result{
+			{CallID: "c1", Name: "look", Output: json.RawMessage(`{"n":2}`), Media: []otogi.Media{
+				inlineMedia(otogi.MediaImage, "image/jpeg", jpeg), inlineMedia(otogi.MediaVideo, "video/mp4", mp4)}},
+			{CallID: "c2", Name: "add", Output: json.RawMessage(`{"sum":1}`)},
+		}},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, _ := json.Marshal(s.requests()[0]["input"])
+	enc := base64.StdEncoding.EncodeToString
+	for _, want := range []string{
+		`{"call_id":"c1","name":"look","result":[{"text":"{\"n\":2}","type":"text"},{"data":"` + enc(jpeg) + `","mime_type":"image/jpeg","type":"image"},{"data":"` + enc(mp4) + `","mime_type":"video/mp4","type":"video"}],"type":"function_result"}`,
+		`{"call_id":"c2","name":"add","result":"{\"sum\":1}","type":"function_result"}`,
+	} {
+		if !strings.Contains(string(input), want) {
+			t.Errorf("input lacks %s:\n%s", want, input)
+		}
+	}
+}
+
+func TestRecordDigestsToolResultMedia(t *testing.T) {
+	jpeg := []byte("\xff\xd8\xff\xe0jpeg")
+	s := &server{responses: []func(http.ResponseWriter, *http.Request){stream(output, text("Done."), completed)}}
+	p, rec := newProvider(t, s)
+	native := `[{"arguments":{},"id":"c1","name":"look","type":"function_call"}]`
+	_, err := p.Generate(context.Background(), llm.Request{Model: "m", Turns: []llm.Turn{
+		userTurn(otogi.Part{Kind: otogi.PartText, Text: "go"}),
+		{Role: llm.RoleModel, Native: &llm.Native{Provider: "gemini", Data: json.RawMessage(native)}},
+		{Role: llm.RoleTool, Results: []llm.Result{{CallID: "c1", Name: "look", Output: json.RawMessage(`{}`), Media: []otogi.Media{inlineMedia(otogi.MediaImage, "image/jpeg", jpeg)}}}},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(rec.only(t).Payload)
+	if strings.Contains(string(data), base64.StdEncoding.EncodeToString(jpeg)) || !strings.Contains(string(data), `"size":`+fmt.Sprint(len(jpeg))) {
+		t.Fatalf("record %s", data)
+	}
+}

@@ -340,6 +340,17 @@ func turnSteps(t llm.Turn) ([]map[string]any, error) {
 			step := map[string]any{"type": "function_result", "call_id": r.CallID, "name": r.Name, "result": string(r.Output)}
 			if r.Error != "" {
 				step["result"], step["is_error"] = r.Error, true
+			} else if len(r.Media) > 0 {
+				// Media rides beside the output as content blocks in the result.
+				blocks := []map[string]any{{"type": "text", "text": string(r.Output)}}
+				for _, m := range r.Media {
+					block, err := mediaBlock(m)
+					if err != nil {
+						return nil, fmt.Errorf("result of %s: %w", r.Name, err)
+					}
+					blocks = append(blocks, block)
+				}
+				step["result"] = blocks
 			}
 			steps = append(steps, step)
 		}
@@ -379,26 +390,39 @@ func contentBlocks(msg otogi.Message) ([]map[string]any, error) {
 				blocks = append(blocks, map[string]any{"type": "text", "text": text})
 			}
 		case otogi.PartMedia, otogi.PartFile:
-			if p.Media == nil || p.Media.Source.Kind != otogi.MediaSourceInline {
-				return nil, fmt.Errorf("media part %q is not inline (see llm.Inline): %w", p.ID, otogi.ErrInvalid)
+			if p.Media == nil {
+				return nil, fmt.Errorf("%s part %q has no media: %w", p.Kind, p.ID, otogi.ErrInvalid)
 			}
-			data := p.Media.Source.Inline
-			mime := p.Media.MediaType
-			if mime == "" {
-				mime, _, _ = strings.Cut(http.DetectContentType(data), ";")
+			block, err := mediaBlock(*p.Media)
+			if err != nil {
+				return nil, fmt.Errorf("media part %q: %w", p.ID, err)
 			}
-			kind := "document"
-			for _, k := range []string{"image", "audio", "video"} {
-				if strings.HasPrefix(mime, k+"/") {
-					kind = k
-				}
-			}
-			blocks = append(blocks, map[string]any{"type": kind, "data": base64.StdEncoding.EncodeToString(data), "mime_type": mime})
+			blocks = append(blocks, block)
 		default:
 			return nil, fmt.Errorf("%s part %q: %w", p.Kind, p.ID, otogi.ErrUnsupported)
 		}
 	}
 	return blocks, nil
+}
+
+// mediaBlock is m as inline data of its kind, typed by its MediaType or else
+// sniffed from its bytes.
+func mediaBlock(m otogi.Media) (map[string]any, error) {
+	if m.Source.Kind != otogi.MediaSourceInline {
+		return nil, fmt.Errorf("media is not inline (see llm.Inline): %w", otogi.ErrInvalid)
+	}
+	data := m.Source.Inline
+	mime := m.MediaType
+	if mime == "" {
+		mime, _, _ = strings.Cut(http.DetectContentType(data), ";")
+	}
+	kind := "document"
+	for _, k := range []string{"image", "audio", "video"} {
+		if strings.HasPrefix(mime, k+"/") {
+			kind = k
+		}
+	}
+	return map[string]any{"type": kind, "data": base64.StdEncoding.EncodeToString(data), "mime_type": mime}, nil
 }
 
 // digestMedia is v's JSON form with the data of every media block, and every
