@@ -283,6 +283,30 @@ func TestSchemaCarriesUnitsAndPlaceholders(t *testing.T) {
 	}
 }
 
+// An agent's model field says which field beside it turns pictures into
+// text, so the panel can warn when the model takes none; no other model
+// field does.
+func TestOnlyAnAgentsModelNamesItsMediaAsText(t *testing.T) {
+	var got []string
+	for id, k := range moduleKinds {
+		doc, err := k.schemaDocument()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defs, _ := doc["$defs"].(map[string]any)
+		for name, def := range defs {
+			for prop, p := range def.(map[string]any)["properties"].(map[string]any) {
+				if v, ok := p.(map[string]any)["x-images"]; ok {
+					got = append(got, fmt.Sprintf("%s %s.%s=%v", id, name, prop, v))
+				}
+			}
+		}
+	}
+	if want := []string{"chat ProfileConfig.model=media.as_text"}; !slices.Equal(got, want) {
+		t.Errorf("x-images on %v, want %v", got, want)
+	}
+}
+
 // The panel offers a provider's models for a field of format llm-model, and
 // marks its thinking levels for one of llm-thinking, by the provider the
 // field named provider beside it names: every such field has one.

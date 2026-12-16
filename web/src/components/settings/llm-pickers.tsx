@@ -9,6 +9,7 @@ import { StatusDot } from "@/components/status-dot";
 import { selectTriggerIconClassName } from "@/components/ui/select";
 import {
   aKind,
+  imagesUnseen,
   limits,
   type Model,
   matches,
@@ -243,8 +244,19 @@ export function ModelPicker({
 
 /** ModelNote says how a model field's value stands against its provider's
  * list of the use: what the list says of it, that it is not in the list, or
- * where to fetch one. */
-export function ModelNote({ value, use, provider: name }: { value: unknown; use: Use; provider: unknown }) {
+ * where to fetch one. A model whose list says it takes no images is
+ * warned of when asText is false: the agent is not set to get descriptions. */
+export function ModelNote({
+  value,
+  use,
+  provider: name,
+  asText,
+}: {
+  value: unknown;
+  use: Use;
+  provider: unknown;
+  asText?: boolean;
+}) {
   const { data: providers } = useProviders();
   const provider = providers?.find((p) => p.name === name);
   if (!provider?.uses.includes(use)) return null; // the provider's own note says why
@@ -266,7 +278,19 @@ export function ModelNote({ value, use, provider: name }: { value: unknown; use:
     case "listed": {
       const m = state.model;
       const about = [m.display_name, limits(m), takesImages(m) === false && "takes no images"].filter(Boolean);
-      return about.length ? about.join(" · ") : null;
+      const unseen = imagesUnseen(m, asText);
+      if (!about.length && !unseen) return null;
+      return (
+        <>
+          {about.join(" · ")}
+          {unseen && (
+            <span className="block text-warning-foreground">
+              Takes no images: the pictures this agent is shown, and those it looks at with examine_media, reach it
+              unseen. Turn on Media descriptions and set the profile's Media → As text.
+            </span>
+          )}
+        </>
+      );
     }
   }
 }

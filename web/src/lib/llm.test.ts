@@ -3,6 +3,7 @@ import { test } from "node:test";
 // Node runs this file as it is, so the import names the file.
 import {
   fieldUse,
+  imagesUnseen,
   limits,
   matches,
   modelState,
@@ -153,6 +154,15 @@ test("whether a model takes images is known only when its list gives its input k
   assert.equal(takesImages(flash), true);
   assert.equal(takesImages(pro), false);
   assert.equal(takesImages({ id: "g" }), undefined);
+});
+
+test("images go unseen only when the list says the model takes none and the agent is not set to get descriptions", () => {
+  assert.equal(imagesUnseen(pro, false), true);
+  assert.equal(imagesUnseen(pro, true), false);
+  assert.equal(imagesUnseen(pro, undefined), false);
+  assert.equal(imagesUnseen({ id: "g" }, false), false);
+  assert.equal(imagesUnseen(flash, false), false);
+  assert.equal(imagesUnseen(undefined, false), false);
 });
 
 test("a thinking level the model's list does not give is marked; with no levels listed, none is", () => {

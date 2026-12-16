@@ -130,6 +130,12 @@ export function takesImages(m: Model): boolean | undefined {
   return m.input_modalities?.length ? m.input_modalities.includes("image") : undefined;
 }
 
+/** imagesUnseen says whether an agent's model is listed as taking no
+ * images while the agent is not set to get descriptions instead. */
+export function imagesUnseen(m: Model | undefined, asText: boolean | undefined): boolean {
+  return asText === false && m !== undefined && takesImages(m) === false;
+}
+
 /** thinkingNote says why a thinking level may not work with a model: its
  * list gives the levels it accepts, and this is not one. */
 export function thinkingNote(level: string, m: Model | undefined): string | undefined {

@@ -32,6 +32,9 @@ export type JSONSchema = {
   /** x-placeholder is the default of a field that depends on the fields
    * beside it, which fill in its {names}: see placeholder. */
   "x-placeholder"?: string;
+  /** x-images names the field beside a model field that, when on, has
+   * pictures described in text for the model. */
+  "x-images"?: string;
   /** x-ordered marks a list whose order is what the module does with it. */
   "x-ordered"?: boolean;
 };

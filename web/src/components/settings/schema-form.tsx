@@ -254,7 +254,7 @@ function SchemaField({ schema, name, title, required, locked }: FieldProps & { l
                 max={Number(beside.stickers.max ?? schemaAt(root, sibling(name, "max_stickers"))?.default ?? 0)}
               />
             ) : names?.names === "model" ? (
-              <ModelNote value={field.state.value} use={names.use} provider={beside.provider} />
+              <ModelNote value={field.state.value} use={names.use} provider={beside.provider} asText={beside.asText} />
             ) : (
               s.format === "llm-thinking" && (
                 <ThinkingNote value={field.state.value} provider={beside.provider} model={beside.model} />
@@ -283,8 +283,15 @@ function SchemaField({ schema, name, title, required, locked }: FieldProps & { l
 
 /** Beside is what a field reads from the fields beside it: a model field
  * the provider, an llm-thinking field the provider and the model (see
- * lib/llm), and one with an x-placeholder all of them, its siblings. */
-type Beside = { provider?: unknown; model?: unknown; siblings?: unknown; stickers?: StickerSiblings };
+ * lib/llm), one with an x-placeholder all of them, its siblings, and one
+ * with an x-images whether that sibling is on. */
+type Beside = {
+  provider?: unknown;
+  model?: unknown;
+  siblings?: unknown;
+  stickers?: StickerSiblings;
+  asText?: boolean;
+};
 
 /** StickerSiblings is what the line under a media.packs field reads: the
  * stickers beside it, its max_stickers, and the agent's name and label. */
@@ -314,7 +321,11 @@ function useBeside(form: SettingsForm, name: string, schema: JSONSchema): Beside
         }
       : undefined,
   );
-  return { provider, model, siblings, stickers };
+  const imagesKey = schema["x-images"];
+  const asText = useStore(form.store, (s) =>
+    typeof imagesKey === "string" ? Boolean(getBy(s.values, sibling(name, imagesKey))) : undefined,
+  );
+  return { provider, model, siblings, stickers, asText };
 }
 
 function Row({

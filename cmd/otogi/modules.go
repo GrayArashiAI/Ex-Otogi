@@ -333,7 +333,10 @@ func fieldOrder(t reflect.Type) []string {
 // the default of a field that depends on the fields beside it, which the
 // panel fills in, such as "telegram/{account}/session.json"; ordered:"true"
 // becomes x-ordered, a list whose items the panel lets the operator move,
-// as their order is what the module does with them.
+// as their order is what the module does with them; images:"media.as_text"
+// becomes x-images, the field beside a model field that, when on, has
+// pictures described in text for it, so the panel can warn when the model
+// takes none.
 func fieldHints(t reflect.Type, schema map[string]any) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -348,7 +351,7 @@ func fieldHints(t reflect.Type, schema map[string]any) {
 		if prop == nil {
 			continue
 		}
-		for tag, key := range map[string]string{"unit": "x-unit", "placeholder": "x-placeholder"} {
+		for tag, key := range map[string]string{"unit": "x-unit", "placeholder": "x-placeholder", "images": "x-images"} {
 			if v := f.Tag.Get(tag); v != "" {
 				prop[key] = v
 			}
