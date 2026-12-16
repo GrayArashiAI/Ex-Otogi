@@ -777,7 +777,6 @@ func TestMemoryLinesXML(t *testing.T) {
 // talk to.
 func judgedReader(name string) ProfileConfig {
 	pc := examiner(name)
-	pc.Media.Examine = nil
 	pc.Judge = &JudgeConfig{Wake: &WakeConfig{Threshold: 0.8}, Addressees: &AddresseesConfig{People: 2}}
 	return pc
 }

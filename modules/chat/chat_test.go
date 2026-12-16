@@ -16,6 +16,7 @@ import (
 
 	"github.com/TundraWork/Ex-Otogi/internal/adapter/modulestore"
 	"github.com/TundraWork/Ex-Otogi/pkg/llm"
+	mediasvc "github.com/TundraWork/Ex-Otogi/pkg/media"
 	"github.com/TundraWork/Ex-Otogi/pkg/otogi"
 )
 
@@ -214,6 +215,10 @@ func newHarnessConfig(t *testing.T, services map[string]any, c Config) *harness 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = storage.Close() })
+	// The media module provides both its services.
+	if _, ok := services[mediasvc.Service]; ok && services[mediasvc.StickersService] == nil {
+		services[mediasvc.StickersService] = newStickerBox()
+	}
 	h := &harness{t: t, host: &host{storage: storage, lists: map[[2]string]string{}, services: services}, llm: map[string]*provider{}, now: time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)}
 	if len(c.Profiles) == 0 {
 		c.Profiles = []ProfileConfig{{Name: "otogi", Label: "Otogi", Keywords: []string{"otogi", "小鸟"}, Provider: "otogi", Model: "m", System: "Be kind."}}
@@ -645,7 +650,7 @@ func TestToolsPerChat(t *testing.T) {
 	}
 	ask := h.message("Alice", "otogi shout hi")
 	h.mustHandle(ask)
-	if len(p.requests) != 2 || len(p.requests[0].Tools) != 2 || p.requests[0].Tools[1].Function.Name != "shout" || seen.ID != ask.ID {
+	if len(p.requests) != 2 || len(p.requests[0].Tools) != 3 || !offers(p.requests[0], "shout") || seen.ID != ask.ID {
 		t.Fatalf("requests %d, tools %+v, tool saw %q", len(p.requests), p.requests[0].Tools, seen.ID)
 	}
 	var kinds []string
@@ -663,12 +668,12 @@ func TestToolsPerChat(t *testing.T) {
 	if turns := p.requests[2].Turns; len(turns) != 5 || turns[2].Role != llm.RoleTool {
 		t.Fatalf("follow-up turns %+v", turns)
 	}
-	// In a chat not on the tools list, the agent has its built-ins alone.
+	// In a chat not on the tools list, the agent has its built-ins and examine_media alone.
 	p.responses = []llm.Response{answer("Hi.")}
 	h.mustHandle(h.message("Alice", "otogi shout hi", func(e *otogi.Event) {
 		e.Conversation = otogi.Conversation{ID: "user:7", Kind: otogi.ConversationDirect}
 	}))
-	if tools := p.requests[len(p.requests)-1].Tools; len(tools) != 1 || tools[0].Builtin != llm.BuiltinWebSearch {
+	if tools := p.requests[len(p.requests)-1].Tools; len(tools) != 2 || tools[0].Builtin != llm.BuiltinWebSearch || tools[1].Function.Name != examineTool {
 		t.Fatalf("tools in a chat without fun's %+v", tools)
 	}
 }
@@ -842,7 +847,7 @@ func TestSchemaDefaultsAreTheDefaults(t *testing.T) {
 	t.Parallel()
 	providers := func(string) (llm.Provider, error) { return &provider{}, nil }
 	unset := Config{Profiles: []ProfileConfig{
-		{Name: "luna", Keywords: []string{"luna"}, Provider: "p", Model: "m", Notes: &NotesConfig{}, Media: &MediaConfig{Examine: &ExamineConfig{}, Packs: []string{"eku"}}},
+		{Name: "luna", Keywords: []string{"luna"}, Provider: "p", Model: "m", Notes: &NotesConfig{}, Media: &MediaConfig{Packs: []string{"eku"}}},
 		{Name: "mizuki", Keywords: []string{"mizuki"}, Provider: "p", Model: "m", Judge: &JudgeConfig{Wake: &WakeConfig{}, Stale: &StaleConfig{}, Wait: &WaitConfig{}, Chime: &ChimeConfig{}}},
 	}, People: []PersonConfig{{User: "qq:user:x"}}}
 	typed := settingstest.WithDefaults(t, unset)
@@ -856,7 +861,7 @@ func TestSchemaDefaultsAreTheDefaults(t *testing.T) {
 	}
 	if unset.Retention != typed.Retention || unset.Timeout != typed.Timeout || *unset.ToolReserve != *typed.ToolReserve || unset.MaxMediaMB != typed.MaxMediaMB || unset.DescribeWait != typed.DescribeWait || unset.DescribedText != typed.DescribedText ||
 		a[0].MaxTurns != b[0].MaxTurns || a[0].MaxToolRounds != b[0].MaxToolRounds || a[0].context != b[0].context || a[1].wake != b[1].wake ||
-		a[1].stale != b[1].stale || a[1].chime != b[1].chime || a[1].still != b[1].still || a[1].waitMin != b[1].waitMin || a[1].waitMax != b[1].waitMax || a[0].note("follow") != b[0].note("follow") || a[0].note("chime") != b[0].note("chime") || a[0].examine != b[0].examine || a[0].maxStickers != b[0].maxStickers {
+		a[1].stale != b[1].stale || a[1].chime != b[1].chime || a[1].still != b[1].still || a[1].waitMin != b[1].waitMin || a[1].waitMax != b[1].waitMax || a[0].note("follow") != b[0].note("follow") || a[0].note("chime") != b[0].note("chime") || a[0].maxStickers != b[0].maxStickers {
 		t.Fatalf("schema defaults give %+v %+v wake %v, unset fields %+v %+v wake %v", typed, b[0], b[1].wake, unset, a[0], a[1].wake)
 	}
 	pa, err := unset.people()

@@ -164,22 +164,13 @@ type memoryOf struct {
 
 // MediaConfig has an agent read the media module's descriptions.
 type MediaConfig struct {
-	AsText   bool     `json:"as_text,omitempty" doc:"Give the model descriptions instead of the current and the quoted message's media, for a model that sees images poorly or not at all. Media left undescribed is named by its kind, not shown."`
+	AsText   bool     `json:"as_text,omitempty" doc:"Give the model descriptions instead of the current and the quoted message's media, for a model that sees images poorly or not at all. Media left undescribed is named by its kind, not shown. Its examine_media is answered by the media module's models instead of showing it the media."`
 	Stickers []int    `json:"stickers,omitempty" format:"sticker" doc:"Stickers, by number, it may send with send_sticker after its reply, one at most. With packs, these come first in its list. A kept sticker named by number can be sent too. Verified on QQ only."`
 	Packs    []string `json:"packs,omitempty" format:"sticker-pack" doc:"Sticker packs, by ID, whose stickers it may send, each pack's by number after stickers; a sticker put in a pack is in its list from the next reply on. A pack not there is skipped."`
 	// MaxStickers bounds the list an agent is shown before each reply.
-	MaxStickers *int           `json:"max_stickers,omitempty" minimum:"1" default:"50" doc:"The most stickers its list shows: past it, those first in it, stickers before packs, and chat.reply records how many were left out (stickers_hidden). The list is about fifty characters a sticker, in the cached part of the request after the system prompt, paid in full once after each change to it."`
-	Examine     *ExamineConfig `json:"examine,omitempty" doc:"Give the agent examine_media, to ask a question of its own about a picture, animation, or video in the chat, which the descriptions it is shown then name by id (such as 2ce7ad), or about a kept sticker by its number: the media module's models answer from the media itself. The original is the one the media module keeps (its pictures), else fetched again, which fails once the platform's link expired, on QQ in about an hour. Judgments and the memory are shown no IDs."`
-	Resend      bool           `json:"resend,omitempty" doc:"Give the agent resend_media, to send a picture or animation of this chat again, by the id its element shows (such as 2ce7ad), as a message of its own after its reply, when someone asks for it: one picture or sticker a reply. Only what the reply was shown can be sent, and only in its chat. The original is the media module's when it keeps it (its pictures), else fetched again, which fails once the platform's link expired, on QQ in about an hour. Videos and kept stickers are not resent."`
+	MaxStickers *int `json:"max_stickers,omitempty" minimum:"1" default:"50" doc:"The most stickers its list shows: past it, those first in it, stickers before packs, and chat.reply records how many were left out (stickers_hidden). The list is about fifty characters a sticker, in the cached part of the request after the system prompt, paid in full once after each change to it."`
+	Resend      bool `json:"resend,omitempty" doc:"Give the agent resend_media, to send a picture or animation of this chat again, by the id its element shows (such as 2ce7ad), as a message of its own after its reply, when someone asks for it: one picture or sticker a reply. Only what the reply was shown can be sent, and only in its chat. The original is the media module's when it keeps it (its pictures), else fetched again, which fails once the platform's link expired, on QQ in about an hour. Videos and kept stickers are not resent."`
 }
-
-// ExamineConfig gives an agent examine_media.
-type ExamineConfig struct {
-	Timeout otogi.Duration `json:"timeout,omitempty" default:"1m" doc:"The longest one look may take, fetching the original and every model tried included; past it, the agent is told it took too long, and answers from the description. On Eku, Gemini Flash-Lite took 5.5 seconds at the median to describe a picture, and 33 at most."`
-}
-
-// defaultExamineTimeout bounds one look an examine block leaves unbounded.
-const defaultExamineTimeout = time.Minute
 
 // SearchConfig has other models answer an agent's web_search and
 // url_context.
@@ -364,13 +355,12 @@ type profile struct {
 	// waitMin and waitMax bound how long it waits in groups for the sender
 	// to finish; waitMax is 0 when it does not wait.
 	waitMin, waitMax time.Duration
-	examine          time.Duration // the longest one look with examine_media may take; 0 when it has none
-	resend           bool          // whether it may send a picture of the chat again with resend_media
-	maxStickers      int           // the most stickers the agent's list shows
-	sources          bool          // whether a grounded reply ends with its sources
-	split            *splitOf      // nil when a reply goes as one message
-	memory           *memoryOf     // nil when it keeps no memory
-	search           *searchOf     // nil when its provider runs web_search and url_context itself
+	resend           bool      // whether it may send a picture of the chat again with resend_media
+	maxStickers      int       // the most stickers the agent's list shows
+	sources          bool      // whether a grounded reply ends with its sources
+	split            *splitOf  // nil when a reply goes as one message
+	memory           *memoryOf // nil when it keeps no memory
+	search           *searchOf // nil when its provider runs web_search and url_context itself
 }
 
 // title is what chats know the agent by: its label, or its name.
@@ -523,11 +513,6 @@ func (c *Config) profiles(providers func(string) (llm.Provider, error)) ([]*prof
 			if n := pc.Media.MaxStickers; n != nil {
 				if p.maxStickers = *n; p.maxStickers < 1 {
 					refuse(".media.max_stickers", errors.New("must be at least 1"))
-				}
-			}
-			if pc.Media.Examine != nil {
-				if p.examine = cmp.Or(time.Duration(pc.Media.Examine.Timeout), defaultExamineTimeout); p.examine < 0 {
-					refuse(".media.examine.timeout", errors.New("must not be negative"))
 				}
 			}
 			p.resend = pc.Media.Resend

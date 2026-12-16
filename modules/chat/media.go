@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,12 +22,6 @@ func (m *Module) describes() bool {
 		}
 	}
 	return false
-}
-
-// examines reports whether any agent has examine_media, which looks at
-// kept stickers too.
-func (m *Module) examines() bool {
-	return slices.ContainsFunc(m.profiles, func(p *profile) bool { return p.examine > 0 })
 }
 
 // mediaText is how media reads in the transcript, a quote, and the

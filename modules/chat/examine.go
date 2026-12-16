@@ -15,12 +15,18 @@ import (
 	"github.com/TundraWork/Ex-Otogi/pkg/otogi"
 )
 
-// examineTool is the function an agent with media.examine asks a question
-// of its own about a piece of media with: the media module's models answer
-// it from the media itself, which the descriptions the agent is shown name
-// by ID. It does not end the reply: the answer comes back for the agent to
-// write its reply with.
+// examineTool is the function every agent looks again at a piece of media
+// with, which the chat shows by the id of its element. It does not end the
+// reply: what it sees comes back for the agent to write its reply with.
+// An agent that reads the chat as text (media.as_text) is answered by the
+// media module's models; any other is handed the media itself, to see with
+// its own model.
 const examineTool = "examine_media"
+
+// examineTimeout bounds one look, fetching the original and every model
+// tried included. On Eku, Gemini Flash-Lite took up to 33 seconds to
+// describe a picture, and its two looks took 9.7 and 23.6 seconds.
+const examineTimeout = time.Minute
 
 var (
 	mediaID       = regexp.MustCompile(`^#?([0-9a-f]{6})$`)
@@ -37,28 +43,52 @@ type looker struct {
 	until time.Time    // when the reply started, which the recent chat it was shown runs to
 }
 
+// asText reports whether the agent reads media as the media module's text, so
+// the media module's models look for it.
+func (l *looker) asText() bool { return l.a.p.Media != nil && l.a.p.Media.AsText }
+
 func (l *looker) tool() llm.Tool {
+	naming := `Name it by the id in its element, as "2ce7ad"`
+	idDoc := `the id of the media's element, six letters and digits such as 2ce7ad`
+	if l.m.stickers != nil {
+		naming += `, or a kept sticker by its number, as "sticker 3"`
+		idDoc += `, or \"sticker N\" for a kept sticker`
+	}
+	description := `Look again at a picture, animation, or video in this chat, to see what you cannot tell from how the chat shows it: what exactly something is, a detail, a size, small text. ` + naming + `. `
+	params := `{"type":"object","properties":{"id":{"type":"string","description":"` + idDoc + `"}`
+	required := `["id"]`
+	if l.asText() {
+		description += "You get back what the media model sees; then write your reply."
+		params += `,"question":{"type":"string","description":"what to look for, in full"}`
+		required = `["id","question"]`
+	} else {
+		description += "You get the media itself back; then write your reply."
+	}
 	return llm.NewTool(llm.Function{
-		Name: examineTool,
-		Description: `Look again at a picture, animation, or video in this chat, to answer what its description leaves out: what exactly something is, a detail, a size, small text. ` +
-			`Name it as the chat shows it: the id of its element, such as 2ce7ad, or a kept sticker shown as <sticker number="3"> as "sticker 3". You get back what the media model sees; then write your reply.`,
-		Parameters: json.RawMessage(`{"type":"object","properties":{` +
-			`"id":{"type":"string","description":"the id of the media's element, six letters and digits such as 2ce7ad, or \"sticker N\" for a kept sticker"},` +
-			`"question":{"type":"string","description":"what to look for, in full"}},"required":["id","question"]}`),
+		Name:        examineTool,
+		Description: description,
+		Parameters:  json.RawMessage(params + `},"required":` + required + `}`),
 	}, func(ctx context.Context, _ otogi.Event, args json.RawMessage) (any, error) {
 		var in struct {
 			ID       string `json:"id"`
 			Question string `json:"question"`
 		}
 		if err := json.Unmarshal(args, &in); err != nil {
-			return nil, fmt.Errorf(`want {"id": ..., "question": ...}: %w`, err)
+			return nil, fmt.Errorf(`want {"id": ...}: %w`, err)
+		}
+		ctx, cancel := context.WithTimeout(ctx, examineTimeout)
+		defer cancel()
+		md, err := l.pick(ctx, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !l.asText() {
+			return l.show(ctx, in.ID, md)
 		}
 		if in.Question == "" {
 			return nil, errors.New("the question is empty")
 		}
-		ctx, cancel := context.WithTimeout(ctx, l.a.p.examine)
-		defer cancel()
-		answer, err := l.examine(ctx, in.ID, in.Question)
+		answer, err := l.examine(ctx, in.ID, md, in.Question)
 		if err != nil {
 			return nil, err
 		}
@@ -66,31 +96,73 @@ func (l *looker) tool() llm.Tool {
 	})
 }
 
-// examine answers question about the media id names, telling the model,
-// when it cannot, what to do instead.
-func (l *looker) examine(ctx context.Context, id, question string) (string, error) {
-	to := l.a.msgs[0].Destination()
-	var md otogi.Media
+// pick finds the media id names, telling the model, when it cannot, what to
+// do instead. A kept sticker comes as its picture.
+func (l *looker) pick(ctx context.Context, id string) (otogi.Media, error) {
 	if n := stickerNumber.FindStringSubmatch(id); n != nil {
 		number, _ := strconv.Atoi(n[1])
-		var err error
-		if md, _, err = l.m.stickers.Picture(ctx, number); errors.Is(err, mediasvc.ErrNoSticker) {
-			return "", fmt.Errorf("there is no sticker %d", number)
+		if l.m.stickers == nil {
+			return otogi.Media{}, fmt.Errorf("there is no sticker %d", number)
+		}
+		md, _, err := l.m.stickers.Picture(ctx, number)
+		if errors.Is(err, mediasvc.ErrNoSticker) {
+			return otogi.Media{}, fmt.Errorf("there is no sticker %d", number)
 		} else if err != nil {
-			return "", lookFailed(err)
+			return otogi.Media{}, lookFailed(err)
 		}
-	} else if h := mediaID.FindStringSubmatch(id); h != nil {
-		found, ok, err := l.find(ctx, h[1])
-		if err != nil {
-			return "", lookFailed(err)
-		}
-		if !ok {
-			return "", fmt.Errorf("no media %s in this chat's recent messages", id)
-		}
-		md = found
-	} else {
-		return "", fmt.Errorf(`%q: want the id of its element, such as 2ce7ad, or "sticker 3"`, id)
+		return md, nil
 	}
+	h := mediaID.FindStringSubmatch(id)
+	if h == nil {
+		want := fmt.Sprintf(`%q: want the id in the media's element, as "2ce7ad"`, id)
+		if l.m.stickers != nil {
+			want += `, or "sticker 3"`
+		}
+		return otogi.Media{}, errors.New(want)
+	}
+	md, ok, err := l.find(ctx, h[1])
+	if err != nil {
+		return otogi.Media{}, lookFailed(err)
+	}
+	if !ok {
+		return otogi.Media{}, fmt.Errorf("no media %s in this chat's recent messages", id)
+	}
+	return md, nil
+}
+
+// show gives the agent's own model the media md, as the chat gives it to a
+// model that sees: the media module's original when it keeps one, else
+// fetched again, while the platform's link to it lasts. Media the platform
+// transcribed comes as its transcript.
+func (l *looker) show(ctx context.Context, id string, md otogi.Media) (any, error) {
+	to := l.a.msgs[0].Destination()
+	if md.Transcript == "" && md.Source.Kind != otogi.MediaSourceInline && l.m.describer != nil {
+		kept, err := l.m.describer.Original(ctx, to, md)
+		switch {
+		case err == nil:
+			md = kept
+		case errors.Is(err, mediasvc.ErrNotKept), errors.Is(err, mediasvc.ErrNotAllowed):
+		default:
+			return nil, lookFailed(err)
+		}
+	}
+	sh := l.m.loadMedia(ctx, l.inv, to, md)
+	switch {
+	case sh.part != nil:
+		return llm.Shown{Output: map[string]string{"id": id}, Media: []otogi.Media{*sh.part.Parts[0].Media}}, nil
+	case sh.note == "":
+		return map[string]string{"id": id, "said": md.Transcript}, nil
+	case ctx.Err() != nil:
+		return nil, lookFailed(ctx.Err())
+	case sh.note == "too large to show":
+		return nil, fmt.Errorf("it is over %d MB, too large to look at; answer from its description", l.m.cfg.MaxMediaMB)
+	}
+	return nil, errors.New("its original can no longer be fetched; answer from its description")
+}
+
+// examine has the media module's models answer question about md.
+func (l *looker) examine(ctx context.Context, id string, md otogi.Media, question string) (string, error) {
+	to := l.a.msgs[0].Destination()
 	answer, err := l.m.describer.Examine(ctx, to, md, question)
 	if errors.Is(err, mediasvc.ErrNotKept) {
 		// Not kept by the media module: fetched again, while the platform's

@@ -12,11 +12,10 @@ import (
 	"github.com/TundraWork/Ex-Otogi/pkg/otogi"
 )
 
-// resenderProfile is an agent that reads descriptions and has resend_media, not
-// examine_media.
+// resenderProfile is an agent that reads descriptions and has resend_media.
 func resenderProfile(name string) ProfileConfig {
 	p := examiner(name)
-	p.Media.Examine, p.Media.Resend = nil, true
+	p.Media.Resend = true
 	return p
 }
 
@@ -41,8 +40,7 @@ func resends(text string, ids ...string) llm.Response {
 	return r
 }
 
-// An agent with resend_media sees IDs and is offered the tool, without
-// examine_media. The picture it names follows its words as a message of
+// An agent with resend_media sees IDs and is offered the tool. The picture it names follows its words as a message of
 // its own, quoting as the reply does, from the media module's copy or else
 // fetched again, and chat.reply records it.
 func TestResend(t *testing.T) {
@@ -55,7 +53,7 @@ func TestResend(t *testing.T) {
 		ask := h.message("Bob", "otogi send that tank again")
 		h.mustHandle(ask)
 		req := p.requests[0]
-		if !strings.Contains(lastUserText(req), `<photo id="`+tankID+`">a tank</photo>`) || !offers(req, resendTool) || offers(req, examineTool) {
+		if !strings.Contains(lastUserText(req), `<photo id="`+tankID+`">a tank</photo>`) || !offers(req, resendTool) {
 			t.Fatalf("kept %v: turn %q, tools %+v", kept, lastUserText(req), req.Tools)
 		}
 		if len(p.requests) != 1 || h.streams[0].final.PlainText() != "Here it is." {
@@ -221,7 +219,6 @@ func TestResendRefused(t *testing.T) {
 // then what it adds once the picture did not go.
 func TestFailedPictureKeepsOrder(t *testing.T) {
 	prof := resenderProfile("otogi")
-	prof.Media.Examine = &ExamineConfig{}
 	h, media := newExamineHarness(t, prof)
 	media.originals = map[string]bool{"tank": true}
 	h.sendErr, h.failSlot = errors.New("upload refused"), pictureSlot

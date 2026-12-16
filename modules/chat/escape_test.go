@@ -94,7 +94,6 @@ func TestMemoryRequestsEscapeWhatPeopleWrote(t *testing.T) {
 func TestHistoryQuoteMediaHasNoID(t *testing.T) {
 	t.Parallel()
 	p := examiner("otogi")
-	p.Media.Examine = nil
 	p.Context = ptr(2)
 	h, _ := newExamineHarness(t, p)
 	h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))

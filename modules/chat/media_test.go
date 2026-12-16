@@ -34,6 +34,7 @@ type describer struct {
 	// examineBlock has it wait for its context to end. Each call is kept in
 	// examined.
 	originals    map[string]bool
+	originalErr  error // fails Original with it, kept or not
 	examineErr   error
 	examineBlock bool
 	examined     []examineCall
@@ -77,6 +78,9 @@ func (d *describer) Examine(ctx context.Context, _ otogi.Destination, md otogi.M
 func (d *describer) Original(_ context.Context, _ otogi.Destination, md otogi.Media) (otogi.Media, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.originalErr != nil {
+		return otogi.Media{}, d.originalErr
+	}
 	name := string(md.Source.Locator.Data)
 	if !d.originals[name] {
 		return otogi.Media{}, mediasvc.ErrNotKept

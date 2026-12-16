@@ -3,6 +3,8 @@ package chat
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -176,9 +178,7 @@ func (m *Module) respond(ctx context.Context, inv otogi.Invocation, a ask, until
 		tools[silentTool] = silent.tool()
 	}
 	look := &looker{m: m, a: a, inv: inv, path: path, until: started}
-	if p.examine > 0 {
-		tools[examineTool] = look.tool()
-	}
+	tools[examineTool] = look.tool()
 	var resend *resender
 	if p.resend {
 		resend = &resender{look: look, taken: &taken}
@@ -1071,6 +1071,15 @@ func (m *Module) recordCall(ctx context.Context, e otogi.Event, p *profile, c ll
 	outcome := "ok"
 	if c.Result.Error != "" {
 		outcome, payload["error"] = "error", c.Result.Error
+	}
+	if len(c.Result.Media) > 0 {
+		// The media goes to the model; the record keeps what identifies it.
+		media := make([]map[string]any, len(c.Result.Media))
+		for i, md := range c.Result.Media {
+			sum := sha256.Sum256(md.Source.Inline)
+			media[i] = map[string]any{"media_type": md.MediaType, "bytes": len(md.Source.Inline), "sha256": hex.EncodeToString(sum[:])}
+		}
+		payload["media"] = media
 	}
 	if c.Panic != "" {
 		payload["stack"] = c.Panic
