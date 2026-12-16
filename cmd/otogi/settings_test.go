@@ -283,6 +283,51 @@ func TestSchemaCarriesUnitsAndPlaceholders(t *testing.T) {
 	}
 }
 
+// A group's title holds from the field that names it to the next group.
+func TestFieldHintsGroupCarries(t *testing.T) {
+	type config struct {
+		Before string `json:"before"`
+		A      string `json:"a" group:"One" groupdoc:"d"`
+		B      string `json:"b"`
+		C      string `json:"c" group:"Two"`
+		D      string `json:"d"`
+	}
+	doc, err := schemaOf[config]().schemaDocument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	props := doc["properties"].(map[string]any)
+	for name, want := range map[string]any{"before": nil, "a": "One", "b": "One", "c": "Two", "d": "Two"} {
+		if got := props[name].(map[string]any)["x-group"]; got != want {
+			t.Errorf("%s x-group = %v, want %v", name, got, want)
+		}
+	}
+	for name, want := range map[string]any{"before": nil, "a": "d", "b": nil, "c": nil, "d": nil} {
+		if got := props[name].(map[string]any)["x-group-doc"]; got != want {
+			t.Errorf("%s x-group-doc = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// summary, requires, and lists come with the schema as x-summary, x-requires,
+// and x-lists.
+func TestFieldHintsListTags(t *testing.T) {
+	type config struct {
+		Items []string `json:"items" summary:"name,model" requires:"media/allow" lists:"chat."`
+	}
+	doc, err := schemaOf[config]().schemaDocument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := doc["properties"].(map[string]any)["items"].(map[string]any)
+	if got := fmt.Sprint(items["x-summary"]); got != "[name model]" {
+		t.Errorf("x-summary %v", items["x-summary"])
+	}
+	if items["x-requires"] != "media/allow" || items["x-lists"] != "chat." {
+		t.Errorf("items %v", items)
+	}
+}
+
 // An agent's model field says which field beside it turns pictures into
 // text, so the panel can warn when the model takes none; no other model
 // field does.

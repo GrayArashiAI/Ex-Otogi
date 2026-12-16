@@ -336,7 +336,10 @@ func fieldOrder(t reflect.Type) []string {
 // as their order is what the module does with them; images:"media.as_text"
 // becomes x-images, the field beside a model field that, when on, has
 // pictures described in text for it, so the panel can warn when the model
-// takes none.
+// takes none. A group:"Title" tag starts a group of fields, x-group on it and
+// the fields after it up to the next group, with groupdoc as x-group-doc on
+// its first; summary:"a,b" becomes x-summary, the item fields a list shows
+// in a row; requires and lists become x-requires and x-lists as written.
 func fieldHints(t reflect.Type, schema map[string]any) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -345,16 +348,26 @@ func fieldHints(t reflect.Type, schema map[string]any) {
 	if t.Kind() != reflect.Struct || props == nil {
 		return
 	}
+	group := ""
 	for f := range t.Fields() {
 		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 		prop, _ := props[cmp.Or(name, f.Name)].(map[string]any)
 		if prop == nil {
 			continue
 		}
-		for tag, key := range map[string]string{"unit": "x-unit", "placeholder": "x-placeholder", "images": "x-images"} {
+		for tag, key := range map[string]string{"unit": "x-unit", "placeholder": "x-placeholder", "images": "x-images", "requires": "x-requires", "lists": "x-lists", "groupdoc": "x-group-doc"} {
 			if v := f.Tag.Get(tag); v != "" {
 				prop[key] = v
 			}
+		}
+		if v := f.Tag.Get("group"); v != "" {
+			group = v
+		}
+		if group != "" {
+			prop["x-group"] = group
+		}
+		if v := f.Tag.Get("summary"); v != "" {
+			prop["x-summary"] = strings.Split(v, ",")
 		}
 		if f.Tag.Get("ordered") == "true" {
 			prop["x-ordered"] = true
