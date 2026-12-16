@@ -45,7 +45,7 @@ type looker struct {
 
 // asText reports whether the agent reads media as the media module's text, so
 // the media module's models look for it.
-func (l *looker) asText() bool { return l.a.p.Media != nil && l.a.p.Media.AsText }
+func (l *looker) asText() bool { return l.a.p.asText() }
 
 func (l *looker) tool() llm.Tool {
 	naming := `Name it by the id in its element, as "2ce7ad"`

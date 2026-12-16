@@ -489,7 +489,7 @@ func (m *Module) thread(ctx context.Context, parent int64, maxTurns int) ([]stor
 // has). named is the people it names, in order, and its sender, named or not.
 func (m *Module) userContent(ctx context.Context, e otogi.Event, inv otogi.Invocation, p *profile, quote bool, until time.Time) (x xmlMsg, named []sender) {
 	to := e.Destination()
-	asText := p.Media != nil && p.Media.AsText
+	asText := p.asText()
 	x = xmlMsg{
 		at: cmp.Or(e.OccurredAt, e.ReceivedAt), from: m.plainName(e.Platform, string(e.Actor.ID), speaker(e.Actor)),
 		operator: m.isOperator(e.Platform, string(e.Actor.ID)), role: xmlRole(string(e.Actor.Role)),

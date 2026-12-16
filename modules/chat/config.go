@@ -366,6 +366,10 @@ type profile struct {
 // title is what chats know the agent by: its label, or its name.
 func (p *profile) title() string { return cmp.Or(p.Label, p.Name) }
 
+// asText reports whether p's model gets media as descriptions rather than
+// the media itself.
+func (p *profile) asText() bool { return p.Media != nil && p.Media.AsText }
+
 // toolsList names the allowlist of the chats where agents get a module's
 // tools. Profile lists are named as their profiles, which may not start
 // so.

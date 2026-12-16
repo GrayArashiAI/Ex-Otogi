@@ -172,9 +172,9 @@ func mediaIDOf(source string, index int) string {
 // summary<text>…</text></photo>, named as mediaWord names it without the
 // length, which is an attribute, m:ss. d is nil for media not described,
 // id is "" for media no tool can name, and note is "" unless it is too large
-// to show or could not be loaded. A kept sticker is <sticker number="3">. A kind is written when it differs
-// from the element's name, as the element alone would lose it. Text is cut
-// as clip cuts it, to limit.
+// to show or could not be loaded. A kept sticker is <sticker number="3">. A
+// kind is written when it differs from the element's name, as the element
+// alone would lose it. Text is cut as clip cuts it, to limit.
 func mediaElement(md otogi.Media, d *mediasvc.Description, limit int, id, note string) string {
 	name := mediaName(md)
 	if d != nil && d.Sticker != 0 {
