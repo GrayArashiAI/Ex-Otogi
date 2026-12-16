@@ -385,3 +385,36 @@ test("listTarget lands where the allowlist is shown", () => {
   assert.deepEqual(listTarget(claiming, settings, "other"), { hash: "list-other" });
   assert.deepEqual(listTarget(root, {}, "x"), { hash: "list-x" });
 });
+
+test("listTarget lands a list a module-level field claims in that group of an agent", () => {
+  const defs = grouped.$defs as Record<string, JSONSchema>;
+  const claiming: JSONSchema = {
+    ...grouped,
+    "x-order": ["max_media_mb", "profiles", "people", "stray", "tools", "outside"],
+    properties: {
+      ...grouped.properties,
+      tools: { type: "array", items: { type: "string" }, "x-group": "Tools", "x-lists": "tools:" },
+      outside: { type: "array", items: { type: "string" }, "x-group": "Nowhere", "x-lists": "outside:" },
+    },
+    $defs: {
+      Agent: {
+        ...defs.Agent,
+        "x-order": ["name", "label", "judge", "split", "tools", "media", "unset", "mcp"],
+        properties: {
+          ...(defs.Agent as JSONSchema).properties,
+          mcp: { type: "string", "x-group": "Tools" },
+        },
+      },
+    },
+  };
+  const settings = { profiles: [{ name: "Luna" }, { name: "Eku" }] };
+  assert.deepEqual(listTarget(claiming, settings, "tools:notes"), {
+    search: { in: "profiles", item: "Luna" },
+    hash: "group-tools",
+  });
+  assert.deepEqual(listTarget(claiming, settings, "tools:notes", { in: "profiles", item: "Eku" }), {
+    search: { in: "profiles", item: "Eku" },
+    hash: "group-tools",
+  });
+  assert.deepEqual(listTarget(claiming, settings, "outside:x"), { hash: "list-outside:x" });
+});

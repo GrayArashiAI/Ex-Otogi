@@ -428,7 +428,12 @@ export function listTarget(
     if (keys.includes(list)) {
       return { search: { in: field, item: list }, hash: groupSlug(groups[0]?.title ?? "") };
     }
-    const holder = groups.find((g) => g.keys.some((k) => claimed(item.properties?.[k] ?? {}, [list]).length > 0));
+    const sharing = shared(root, item);
+    const holder = groups.find(
+      (g) =>
+        g.keys.some((k) => claimed(item.properties?.[k] ?? {}, [list]).length > 0) ||
+        (sharing.get(g.title) ?? []).some((k) => claimed(root.properties?.[k] ?? {}, [list]).length > 0),
+    );
     const first = keys.find((k): k is string => typeof k === "string" && k !== "");
     const target = current?.in === field && keys.includes(current.item) ? current.item : first;
     if (holder && target) return { search: { in: field, item: target }, hash: groupSlug(holder.title) };
