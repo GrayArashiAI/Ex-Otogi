@@ -1,6 +1,7 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, Outlet, useMatch } from "@tanstack/react-router";
 import type { Schemas } from "@/api/client";
+import { useListTarget } from "@/components/settings/use-list-target";
 import { Tile } from "@/components/tile";
 import { listMeta, moduleMeta, moduleState } from "@/lib/meta";
 import { cn } from "@/lib/utils";
@@ -25,6 +26,7 @@ export function byUse(modules: Schemas["Module"][]) {
 
 function Modules() {
   const { data: modules } = useSuspenseQuery(modulesQuery);
+  const target = useListTarget("chat");
   const open = useMatch({ from: "/_app/modules/$module", shouldThrow: false });
   // On a phone the list is a page of its own, and this is its heading.
   const Heading = open ? "h2" : "h1";
@@ -67,12 +69,14 @@ function Modules() {
                     {m.allowlists.map((l, i) => {
                       const lm = listMeta(m.id, l, i);
                       if (!lm.agent) return null;
+                      const to = target(l.name);
                       return (
                         <li key={l.name}>
                           <Link
                             to="/modules/$module"
                             params={{ module: m.id }}
-                            hash={`list-${l.name}`}
+                            search={to.search}
+                            hash={to.hash}
                             activeOptions={{ includeHash: true }}
                             className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring data-[status=active]:bg-accent/70 pointer-coarse:min-h-11"
                           >

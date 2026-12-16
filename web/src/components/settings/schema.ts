@@ -409,3 +409,29 @@ export function itemOf(search: { in?: string; item?: string; new?: number }):
   if (Number.isInteger(search.new) && (search.new as number) >= 0) return { list: search.in, index: search.new };
   return undefined;
 }
+
+/** listTarget is where a link to a module's allowlist goes: the item page it belongs to, the item page group of the field claiming it, or the module page anchor. */
+export function listTarget(
+  root: JSONSchema,
+  settings: unknown,
+  list: string,
+  current?: { in: string; item: string },
+): { search?: { in: string; item: string }; hash: string } {
+  const field = summaryList(root, root);
+  const listSchema = field ? resolve(root, root.properties?.[field] ?? {}) : undefined;
+  if (field && listSchema) {
+    const item = resolve(root, listSchema.items ?? {});
+    const groups = groupsOf(root, item);
+    const keyField = listSchema["x-key"] ?? "name";
+    const values = ((settings as Record<string, unknown> | undefined)?.[field] as unknown[] | undefined) ?? [];
+    const keys = values.map((v) => (v as Record<string, unknown> | null)?.[keyField]);
+    if (keys.includes(list)) {
+      return { search: { in: field, item: list }, hash: groupSlug(groups[0]?.title ?? "") };
+    }
+    const holder = groups.find((g) => g.keys.some((k) => claimed(item.properties?.[k] ?? {}, [list]).length > 0));
+    const first = keys.find((k): k is string => typeof k === "string" && k !== "");
+    const target = current?.in === field && keys.includes(current.item) ? current.item : first;
+    if (holder && target) return { search: { in: field, item: target }, hash: groupSlug(holder.title) };
+  }
+  return { hash: `list-${list}` };
+}

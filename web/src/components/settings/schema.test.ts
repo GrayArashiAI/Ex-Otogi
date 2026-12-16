@@ -13,6 +13,7 @@ import {
   itemTitle,
   type JSONSchema,
   label,
+  listTarget,
   moduleKeys,
   noun,
   pathLabel,
@@ -352,4 +353,35 @@ test("itemOf reads in, item, and new", () => {
 test("profiles are agents", () => {
   assert.equal(label("profiles"), "Agents");
   assert.equal(noun(label("profiles")), "agent");
+});
+
+test("listTarget lands where the allowlist is shown", () => {
+  const defs = grouped.$defs as Record<string, JSONSchema>;
+  const claiming: JSONSchema = {
+    ...grouped,
+    $defs: {
+      Agent: {
+        ...defs.Agent,
+        properties: {
+          ...(defs.Agent as JSONSchema).properties,
+          tools: { type: "array", items: { type: "string" }, "x-group": "Replies", "x-lists": "tools:" },
+        },
+      },
+    },
+  };
+  const settings = { profiles: [{ name: "Luna" }, { name: "Eku" }] };
+  assert.deepEqual(listTarget(claiming, settings, "Eku"), {
+    search: { in: "profiles", item: "Eku" },
+    hash: "group-identity-and-triggers",
+  });
+  assert.deepEqual(listTarget(claiming, settings, "tools:notes"), {
+    search: { in: "profiles", item: "Luna" },
+    hash: "group-replies",
+  });
+  assert.deepEqual(listTarget(claiming, settings, "tools:notes", { in: "profiles", item: "Eku" }), {
+    search: { in: "profiles", item: "Eku" },
+    hash: "group-replies",
+  });
+  assert.deepEqual(listTarget(claiming, settings, "other"), { hash: "list-other" });
+  assert.deepEqual(listTarget(root, {}, "x"), { hash: "list-x" });
 });

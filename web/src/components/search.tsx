@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Activity, Blocks, MessagesSquare, ScrollText, Search as SearchIcon, Settings } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { LoadError } from "@/components/load-error";
+import { useListTarget } from "@/components/settings/use-list-target";
 import { Tile } from "@/components/tile";
 import { Dialog, DialogPopup, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { chatKind, chatName } from "@/lib/chats";
@@ -78,6 +79,7 @@ function Results({ onPick }: { onPick: () => void }) {
   const { data: modules = [] } = modulesList;
   const { data: chats = [] } = chatsList;
   const failed = modulesList.error ?? chatsList.error;
+  const target = useListTarget("chat");
   const [q, setQ] = useState("");
   const [at, setAt] = useState(0);
   const links = useRef<(HTMLAnchorElement | null)[]>([]);
@@ -99,15 +101,18 @@ function Results({ onPick }: { onPick: () => void }) {
           link: (p: LinkProps) => <Link to="/modules/$module" params={{ module: m.id }} {...p} />,
         },
         ...(m.id === "chat"
-          ? m.allowlists.map((l, i) => ({
-              key: `l/${l.name}`,
-              title: l.title,
-              detail: l.about ? "agent tools" : "chat agent",
-              meta: listMeta(m.id, l, i),
-              link: (p: LinkProps) => (
-                <Link to="/modules/$module" params={{ module: m.id }} hash={`list-${l.name}`} {...p} />
-              ),
-            }))
+          ? m.allowlists.map((l, i) => {
+              const to = target(l.name);
+              return {
+                key: `l/${l.name}`,
+                title: l.title,
+                detail: l.about ? "agent tools" : "chat agent",
+                meta: listMeta(m.id, l, i),
+                link: (p: LinkProps) => (
+                  <Link to="/modules/$module" params={{ module: m.id }} search={to.search} hash={to.hash} {...p} />
+                ),
+              };
+            })
           : []),
       ]),
       ...chats.map((c) => ({
@@ -120,7 +125,7 @@ function Results({ onPick }: { onPick: () => void }) {
     ];
     const words = q.trim().toLowerCase();
     return (words ? all.filter((r) => `${r.title} ${r.detail}`.toLowerCase().includes(words)) : all).slice(0, 12);
-  }, [modules, chats, q]);
+  }, [modules, chats, q, target]);
   const move = (to: number) => {
     setAt(to);
     links.current[to]?.scrollIntoView({ block: "nearest" });
