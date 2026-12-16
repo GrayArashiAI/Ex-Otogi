@@ -55,12 +55,10 @@ func (l *looker) tool() llm.Tool {
 		idDoc += `, or \"sticker N\" for a kept sticker`
 	}
 	description := `Look again at a picture, animation, or video in this chat, to see what you cannot tell from how the chat shows it: what exactly something is, a detail, a size, small text. ` + naming + `. `
-	params := `{"type":"object","properties":{"id":{"type":"string","description":"` + idDoc + `"}`
-	required := `["id"]`
+	params := `{"type":"object","properties":{"id":{"type":"string","description":"` + idDoc + `"},"question":{"type":"string","description":"what to look for, in full"}`
+	required := `["id","question"]`
 	if l.asText() {
 		description += "You get back what the media model sees; then write your reply."
-		params += `,"question":{"type":"string","description":"what to look for, in full"}`
-		required = `["id","question"]`
 	} else {
 		description += "You get the media itself back; then write your reply."
 	}
@@ -74,7 +72,7 @@ func (l *looker) tool() llm.Tool {
 			Question string `json:"question"`
 		}
 		if err := json.Unmarshal(args, &in); err != nil {
-			return nil, fmt.Errorf(`want {"id": ...}: %w`, err)
+			return nil, fmt.Errorf(`want {"id": ..., "question": ...}: %w`, err)
 		}
 		ctx, cancel := context.WithTimeout(ctx, examineTimeout)
 		defer cancel()
@@ -82,11 +80,11 @@ func (l *looker) tool() llm.Tool {
 		if err != nil {
 			return nil, err
 		}
-		if !l.asText() {
-			return l.show(ctx, in.ID, md)
-		}
 		if in.Question == "" {
 			return nil, errors.New("the question is empty")
+		}
+		if !l.asText() {
+			return l.show(ctx, in.ID, md)
 		}
 		answer, err := l.examine(ctx, in.ID, md, in.Question)
 		if err != nil {
@@ -155,9 +153,9 @@ func (l *looker) show(ctx context.Context, id string, md otogi.Media) (any, erro
 	case ctx.Err() != nil:
 		return nil, lookFailed(ctx.Err())
 	case sh.big:
-		return nil, fmt.Errorf("it is over %d MB, too large to look at; answer from its description", l.m.cfg.MaxMediaMB)
+		return nil, fmt.Errorf("it is over %d MB, too large to look at; answer from how the chat shows it", l.m.cfg.MaxMediaMB)
 	}
-	return nil, errors.New("its original can no longer be fetched; answer from its description")
+	return nil, errors.New("its original can no longer be fetched; answer from how the chat shows it")
 }
 
 // examine has the media module's models answer question about md.
@@ -173,7 +171,7 @@ func (l *looker) examine(ctx context.Context, id string, md otogi.Media, questio
 			if ctx.Err() != nil {
 				return "", lookFailed(ctx.Err())
 			}
-			return "", errors.New("its original can no longer be fetched; answer from its description")
+			return "", errors.New("its original can no longer be fetched; answer from how the chat shows it")
 		}
 		md.Source, md.ByteSize = otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: data}, int64(len(data))
 		answer, err = l.m.describer.Examine(ctx, to, md, question)
@@ -188,13 +186,13 @@ func (l *looker) examine(ctx context.Context, id string, md otogi.Media, questio
 func lookFailed(err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return errors.New("looking took too long; answer from its description")
+		return errors.New("looking took too long; answer from how the chat shows it")
 	case errors.Is(err, otogi.ErrUnavailable):
-		return errors.New("the media model is unavailable now; answer from its description")
+		return errors.New("the media model is unavailable now; answer from how the chat shows it")
 	case errors.Is(err, mediasvc.ErrNotDescribed), errors.Is(err, mediasvc.ErrNotAllowed):
-		return errors.New("this media cannot be looked at; answer from its description")
+		return errors.New("this media cannot be looked at; answer from how the chat shows it")
 	}
-	return fmt.Errorf("%w; answer from its description", err)
+	return fmt.Errorf("%w; answer from how the chat shows it", err)
 }
 
 // find returns the media the reply was shown as id: in the messages it
