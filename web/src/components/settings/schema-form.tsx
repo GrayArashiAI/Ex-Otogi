@@ -57,9 +57,9 @@ export type Settings = {
 export const SettingsContext = createContext<Settings | null>(null);
 
 /** InGroups is whether a field is inside a level shown as group cards. */
-const InGroups = createContext(false);
+export const InGroups = createContext(false);
 
-function useSettings(): Settings {
+export function useSettings(): Settings {
   return useContext(SettingsContext) as Settings;
 }
 
@@ -159,16 +159,22 @@ export function SchemaFields({ schema, path, locked }: { schema: JSONSchema; pat
   );
 }
 
-function FieldList({
+/** FieldList is the rows of an object's fields, or of those of keys; after
+ * says what follows a field's row, such as the allowlists the field claims. */
+export function FieldList({
   schema: s,
   path,
   locked,
   keys,
+  after,
+  tail,
 }: {
   schema: JSONSchema;
   path: string;
   locked?: string;
   keys?: string[];
+  after?: (key: string) => ReactNode;
+  tail?: ReactNode;
 }) {
   const required = new Set(s.required ?? []);
   return (
@@ -176,15 +182,18 @@ function FieldList({
       {properties(s)
         .filter(([key]) => !keys || keys.includes(key))
         .map(([key, prop]) => (
-          <SchemaField
-            key={key}
-            schema={prop}
-            name={path ? `${path}.${key}` : key}
-            title={label(key)}
-            required={required.has(key)}
-            locked={key === locked}
-          />
+          <Fragment key={key}>
+            <SchemaField
+              schema={prop}
+              name={path ? `${path}.${key}` : key}
+              title={label(key)}
+              required={required.has(key)}
+              locked={key === locked}
+            />
+            {after?.(key)}
+          </Fragment>
         ))}
+      {tail}
     </div>
   );
 }
@@ -213,20 +222,32 @@ const cardClass = "scroll-mt-16 xl:scroll-mt-4";
 
 /** GroupCard is a group of an object's fields as a card; a group that is one optional block
  * has the block's switch in its header, and the block's fields as its rows. */
-function GroupCard({
+export function GroupCard({
   group,
   schema: s,
   path,
   locked,
+  anchored = !path,
+  needs,
+  shared,
+  after,
+  tail,
 }: {
   group: Group;
   schema: JSONSchema;
   path: string;
   locked?: string;
+  /** anchored gives the card an anchor: by default the page's own groups have one, not those of each list item. */
+  anchored?: boolean;
+  /** needs comes before the group's own fields, and shared after them. */
+  needs?: ReactNode;
+  shared?: ReactNode;
+  /** after follows a field's row, and tail the last of the group's own rows. */
+  after?: (key: string) => ReactNode;
+  tail?: ReactNode;
 }) {
   const { root, form, id: prefix } = useSettings();
-  // Anchors are for the page's own groups, not those of each list item.
-  const anchor = path ? undefined : groupSlug(group.title);
+  const anchor = anchored ? groupSlug(group.title) : undefined;
   const key = blockOf(root, s, group);
   const prop = key ? properties(s).find(([k]) => k === key)?.[1] : undefined;
   if (key && prop) {
@@ -246,11 +267,13 @@ function GroupCard({
                   onCheckedChange={(on) => field.handleChange(on ? {} : undefined)}
                 />
               </CardHeader>
+              {needs}
               {set && (
                 <CardInset>
                   <SchemaFields schema={prop} path={name} />
                 </CardInset>
               )}
+              {shared}
             </Card>
           );
         }}
@@ -260,17 +283,20 @@ function GroupCard({
   return (
     <Card id={anchor} className={cardClass}>
       {group.title && <CardHeader title={group.title} description={group.doc} />}
+      {needs}
       <CardInset className={cn(!group.title && "mt-3.5")}>
-        <FieldList schema={s} path={path} locked={locked} keys={group.keys} />
+        <FieldList schema={s} path={path} locked={locked} keys={group.keys} after={after} tail={tail} />
       </CardInset>
+      {shared}
     </Card>
   );
 }
 
 /** GroupNav links to the cards of the groups of an object's fields, and marks
  * the one in view; a group that is an optional block says whether it is on.
- * Beside the cards from xl, above them, sticking to the top, below. */
-export function GroupNav({ schema }: { schema: JSONSchema }) {
+ * Beside the cards from xl, above them, sticking to the top, below. path is
+ * where the object is in the settings, when it is an item of a list. */
+export function GroupNav({ schema, path = "" }: { schema: JSONSchema; path?: string }) {
   const { root, form } = useSettings();
   const s = resolve(root, schema);
   const groups = groupsOf(root, s).filter((g) => g.title);
@@ -281,7 +307,7 @@ export function GroupNav({ schema }: { schema: JSONSchema }) {
     groups
       .map((g) => {
         const key = blockOf(root, s, g);
-        return key ? (getBy(st.values, key) === undefined ? "0" : "1") : "-";
+        return key ? (getBy(st.values, path ? `${path}.${key}` : key) === undefined ? "0" : "1") : "-";
       })
       .join(""),
   );
@@ -549,7 +575,7 @@ function useBeside(form: SettingsForm, name: string, schema: JSONSchema): Beside
   return { provider, model, siblings, stickers, asText };
 }
 
-function Row({
+export function Row({
   id,
   title,
   required,

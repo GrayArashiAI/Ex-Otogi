@@ -21,7 +21,7 @@ import { NotFound } from "@/components/route-states";
 import { Segmented } from "@/components/segmented";
 import { listed, type PeopleList, peopleLists } from "@/components/settings/people-lists";
 import { type JSONSchema, label } from "@/components/settings/schema";
-import type { SettingsSearch } from "@/components/settings/settings-card";
+import type { SettingsSearch } from "@/components/settings/settings-search";
 import { outcomeTone, StatusDot } from "@/components/status-dot";
 import { Tile } from "@/components/tile";
 import { Button } from "@/components/ui/button";

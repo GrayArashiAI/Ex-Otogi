@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { settingsSearch } from "@/components/settings/settings-card";
 import { SectionPage } from "@/components/settings/settings-page";
+import { settingsSearch } from "@/components/settings/settings-search";
 import { processPage } from "@/lib/settings";
 import { settingsQuery } from "@/queries/modules";
 

@@ -4,7 +4,6 @@ import { useBlocker } from "@tanstack/react-router";
 import { format, formatDistanceToNowStrict } from "date-fns";
 import { History, RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useId, useMemo, useState } from "react";
-import { z } from "zod";
 import { ApiError, type Schemas } from "@/api/client";
 import { Card, CardHeader } from "@/components/card";
 import { Notice } from "@/components/notice";
@@ -52,20 +51,7 @@ import {
   validate,
 } from "./schema";
 import { controlId, GroupNav, SchemaFields, SettingsContext, type SettingsForm, useReveal } from "./schema-form";
-
-/** settingsSearch is what a settings page's address may carry: a person to
- * add to one of its lists naming people, as a chat's page sends them (see
- * people-lists). */
-export const settingsSearch = z.object({ person: z.string().optional(), list: z.string().optional() });
-
-export type SettingsSearch = z.infer<typeof settingsSearch>;
-
-/** Adding is a person to add to the list of settings whose field is list. */
-export type Adding = { person: string; list: string };
-
-/** addingOf is the person a settings page's address carries, if any. */
-export const addingOf = (s: SettingsSearch): Adding | undefined =>
-  s.person !== undefined || s.list !== undefined ? { person: s.person ?? "", list: s.list ?? "" } : undefined;
+import type { Adding } from "./settings-search";
 
 type Current = Schemas["SettingsOutputBody"];
 type Revision = Schemas["Revision"];
@@ -89,6 +75,12 @@ type How = {
  * the page does once the form has them: it drops them from its address. */
 type Add = { adding?: Adding; onAdded?: () => void };
 
+/** Page is what a settings card shows in place of its fields' groups, for a
+ * module whose settings have pages of their own: all of it inside the one
+ * form, so the edits, the save bar, and the leave confirmation are shared by
+ * its pages. top comes above the card's header, and after below the save bar. */
+type Page = { top?: ReactNode; body?: ReactNode; after?: ReactNode };
+
 /** SettingsCard edits the settings of a module or of a section: Save reviews
  * what changes, then saves it as a new revision, which the bot applies at
  * once, or at its next start. */
@@ -97,8 +89,11 @@ export function SettingsCard({
   effect = "the bot swaps in the module with them at once",
   adding,
   onAdded,
+  top,
+  body,
+  after,
   ...how
-}: { of: Subject } & How & Add) {
+}: { of: Subject } & How & Add & Page) {
   const queryClient = useQueryClient();
   const { data: current } = useSuspenseQuery(settingsQuery(of));
   const root = current.schema as JSONSchema;
@@ -129,6 +124,9 @@ export function SettingsCard({
         keep={keep}
         adding={adding}
         onAdded={onAdded}
+        top={top}
+        body={body}
+        after={after}
       />
     );
   }
@@ -174,13 +172,17 @@ function SettingsEditor({
   keep,
   adding,
   onAdded,
+  top,
+  body,
+  after,
 }: {
   of: Subject;
   effect: string;
   current: Current;
   keep: (saved: Revision) => Current;
 } & How &
-  Add) {
+  Add &
+  Page) {
   const queryClient = useQueryClient();
   const root = fetched.schema as JSONSchema;
   const id = useId();
@@ -347,7 +349,7 @@ function SettingsEditor({
   });
 
   // Two or more groups: the settings are a card each, beside a navigation of them.
-  const grouped = groupsOf(root, root).length > 1;
+  const grouped = body !== undefined || groupsOf(root, root).length > 1;
   const context = { form: form as unknown as SettingsForm, root, id, saved: base.settings, problems, reveal, ...view };
   const header = (
     <SettingsHeader of={of} current={current}>
@@ -400,20 +402,20 @@ function SettingsEditor({
           </ul>
         </Notice>
       )}
-      <SettingsContext value={context}>
-        {grouped ? (
-          <div className="xl:grid xl:grid-cols-[11rem_minmax(0,1fr)] xl:gap-6">
-            <GroupNav schema={root} />
-            <div className="min-w-0">
-              <SchemaFields schema={root} path="" />
-            </div>
-          </div>
-        ) : (
-          <div className="mx-3.5 rounded-xl bg-background px-3.5 shadow-[0_0_0_1px_--theme(--color-black/6%)]">
+      {body !== undefined ? (
+        body
+      ) : grouped ? (
+        <div className="xl:grid xl:grid-cols-[11rem_minmax(0,1fr)] xl:gap-6">
+          <GroupNav schema={root} />
+          <div className="min-w-0">
             <SchemaFields schema={root} path="" />
           </div>
-        )}
-      </SettingsContext>
+        </div>
+      ) : (
+        <div className="mx-3.5 rounded-xl bg-background px-3.5 shadow-[0_0_0_1px_--theme(--color-black/6%)]">
+          <SchemaFields schema={root} path="" />
+        </div>
+      )}
       <footer
         className={cn(
           "flex items-center justify-end gap-2 px-4 py-3",
@@ -516,21 +518,24 @@ function SettingsEditor({
       </Dialog>
     </>
   );
-  if (grouped) {
-    return (
-      <div>
-        {header}
-        {editor}
-        {dialogs}
-      </div>
-    );
-  }
   return (
-    <Card>
-      {header}
-      {editor}
-      {dialogs}
-    </Card>
+    <SettingsContext value={context}>
+      {grouped ? (
+        <div>
+          {top}
+          {header}
+          {editor}
+          {after}
+          {dialogs}
+        </div>
+      ) : (
+        <Card>
+          {header}
+          {editor}
+          {dialogs}
+        </Card>
+      )}
+    </SettingsContext>
   );
 }
 

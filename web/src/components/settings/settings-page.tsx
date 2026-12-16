@@ -5,7 +5,8 @@ import { PendingRestart } from "@/components/pending-restart";
 import { Tile } from "@/components/tile";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { sectionPages, settingsPages } from "@/lib/settings";
-import { addingOf, type Review, SettingsCard, type SettingsSearch } from "./settings-card";
+import { type Review, SettingsCard } from "./settings-card";
+import { addingOf, type SettingsSearch } from "./settings-search";
 
 /** SettingsPage is a page under Settings: its heading, as the Settings list
  * names it, what the page is about, and an action beside them. */

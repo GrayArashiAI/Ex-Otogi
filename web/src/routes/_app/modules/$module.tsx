@@ -9,7 +9,10 @@ import { Card, CardHeader, CardInset, rows } from "@/components/card";
 import { LoadError } from "@/components/load-error";
 import { Notice } from "@/components/notice";
 import { NotFound } from "@/components/route-states";
-import { addingOf, SettingsCard, settingsSearch } from "@/components/settings/settings-card";
+import { ItemTop, PagedAfter, PagedBody } from "@/components/settings/item-pages";
+import { itemOf, type JSONSchema, summaryList } from "@/components/settings/schema";
+import { SettingsCard } from "@/components/settings/settings-card";
+import { addingOf, type SettingsSearch, settingsSearch } from "@/components/settings/settings-search";
 import { outcomeTone, StatusDot } from "@/components/status-dot";
 import { StickersCard } from "@/components/stickers-card";
 import { Tile } from "@/components/tile";
@@ -52,6 +55,8 @@ function ModulePage() {
   const { data: modules } = useSuspenseQuery(modulesQuery);
   const m = modules.find((x) => x.id === id) as Schemas["Module"];
   const meta = moduleMeta(id);
+  // An item's page has its own heading, and the module's switches stay on the module's page.
+  const item = itemOf(search);
   return (
     <div className="min-w-0 px-5 py-6 sm:px-10 sm:py-7">
       <Link
@@ -61,48 +66,96 @@ function ModulePage() {
       >
         <ArrowLeft className="size-4" /> Modules
       </Link>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <Tile tone={meta.tone} icon={meta.icon} size="lg" />
-        <div className="min-w-0 flex-1 basis-56">
-          <h1 className="font-bold text-2xl leading-tight tracking-[-0.035em] sm:text-[1.875rem]">{meta.title}</h1>
-          <p className="text-muted-foreground text-sm">{meta.about}</p>
+      {!item && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <Tile tone={meta.tone} icon={meta.icon} size="lg" />
+          <div className="min-w-0 flex-1 basis-56">
+            <h1 className="font-bold text-2xl leading-tight tracking-[-0.035em] sm:text-[1.875rem]">{meta.title}</h1>
+            <p className="text-muted-foreground text-sm">{meta.about}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {m.handles && <IgnoreBots module={m} />}
+            <Power module={m} />
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {m.handles && <IgnoreBots module={m} />}
-          <Power module={m} />
-        </div>
-      </div>
-      {m.problem && (
+      )}
+      {m.problem && !item && (
         <Notice className="mt-6" title="Its settings do not build">
           <p className="mt-0.5">{m.problem}</p>
         </Notice>
       )}
-      <div className="mt-6 grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+      <div className={cn(item ? "mt-2" : "mt-6")}>
         <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
-          <SettingsCard
-            of={{ module: id }}
-            adding={addingOf(search)}
-            onAdded={() => void navigate({ search: {}, replace: true, resetScroll: false })}
+          <ModuleSettings
+            module={m}
+            search={search}
+            go={(next, options) =>
+              void navigate({ search: next, replace: options?.replace, resetScroll: !options?.replace })
+            }
           />
         </Suspense>
-        <div className="flex flex-col gap-4">
-          {m.allowlists.map((l, i) => (
-            <AllowlistCard
-              key={l.name}
-              module={id}
-              list={l.name}
-              meta={listMeta(id, l, i)}
-              description={l.description}
-            />
-          ))}
-          <Activity module={m} />
-        </div>
       </div>
       {id === "media" && (
         <div className="mt-4">
           <StickersCard />
         </div>
       )}
+    </div>
+  );
+}
+
+/** ModuleSettings is the module's settings and what goes with them. A module
+ * with a list of items that have pages (x-summary) is one column, with the
+ * settings card showing the list or an item; the others, two. */
+function ModuleSettings({
+  module: m,
+  search,
+  go,
+}: {
+  module: Schemas["Module"];
+  search: SettingsSearch;
+  go: (search: SettingsSearch, options?: { replace?: boolean }) => void;
+}) {
+  const { data } = useSuspenseQuery(settingsQuery({ module: m.id }));
+  const root = data.schema as JSONSchema;
+  const adding = addingOf(search);
+  const onAdded = () => go({}, { replace: true });
+  if (summaryList(root, root)) {
+    const item = itemOf(search);
+    return (
+      <div className="max-w-4xl">
+        <SettingsCard
+          of={{ module: m.id }}
+          adding={adding}
+          onAdded={onAdded}
+          top={item && <ItemTop module={m.id} sel={item} />}
+          body={<PagedBody module={m} sel={item} go={go} />}
+          after={
+            !item && (
+              <PagedAfter module={m}>
+                <Activity module={m} />
+              </PagedAfter>
+            )
+          }
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+      <SettingsCard of={{ module: m.id }} adding={adding} onAdded={onAdded} />
+      <div className="flex flex-col gap-4">
+        {m.allowlists.map((l, i) => (
+          <AllowlistCard
+            key={l.name}
+            module={m.id}
+            list={l.name}
+            meta={listMeta(m.id, l, i)}
+            description={l.description}
+          />
+        ))}
+        <Activity module={m} />
+      </div>
     </div>
   );
 }

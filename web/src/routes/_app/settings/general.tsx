@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Notice } from "@/components/notice";
-import { settingsSearch } from "@/components/settings/settings-card";
 import { SectionPage } from "@/components/settings/settings-page";
+import { settingsSearch } from "@/components/settings/settings-search";
 import { shorter } from "@/lib/duration";
 import { generalPage } from "@/lib/settings";
 import { settingsQuery } from "@/queries/modules";

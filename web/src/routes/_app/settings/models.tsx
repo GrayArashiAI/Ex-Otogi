@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ProviderModels } from "@/components/settings/llm-models";
-import { settingsSearch } from "@/components/settings/settings-card";
 import { SectionPage } from "@/components/settings/settings-page";
+import { settingsSearch } from "@/components/settings/settings-search";
 import { modelsPage } from "@/lib/settings";
 import { settingsQuery } from "@/queries/modules";
 import { providersQuery } from "@/queries/system";
