@@ -218,7 +218,7 @@ function soleScalar(root: JSONSchema, s: JSONSchema) {
 }
 
 /** The scroll margin of a group's card clears what sticks above it: the group navigation, on narrow screens. */
-const cardClass = "scroll-mt-16 xl:scroll-mt-4";
+export const cardClass = "scroll-mt-16 xl:scroll-mt-4";
 
 /** GroupCard is a group of an object's fields as a card; a group that is one optional block
  * has the block's switch in its header, and the block's fields as its rows. */
@@ -237,8 +237,8 @@ export function GroupCard({
   schema: JSONSchema;
   path: string;
   locked?: string;
-  /** anchored gives the card an anchor: by default the page's own groups have one, not those of each list item. */
-  anchored?: boolean;
+  /** anchored gives the card an anchor, the given one if a string: by default the page's own groups have one, not those of each list item. */
+  anchored?: boolean | string;
   /** needs comes before the group's own fields, and shared after them. */
   needs?: ReactNode;
   shared?: ReactNode;
@@ -247,7 +247,7 @@ export function GroupCard({
   tail?: ReactNode;
 }) {
   const { root, form, id: prefix } = useSettings();
-  const anchor = anchored ? groupSlug(group.title) : undefined;
+  const anchor = typeof anchored === "string" ? anchored : anchored ? groupSlug(group.title) : undefined;
   const key = blockOf(root, s, group);
   const prop = key ? properties(s).find(([k]) => k === key)?.[1] : undefined;
   if (key && prop) {
@@ -294,14 +294,11 @@ export function GroupCard({
 
 /** GroupNav links to the cards of the groups of an object's fields, and marks
  * the one in view; a group that is an optional block says whether it is on.
- * Beside the cards from xl, above them, sticking to the top, below. path is
- * where the object is in the settings, when it is an item of a list. */
+ * path is where the object is in the settings, when it is an item of a list. */
 export function GroupNav({ schema, path = "" }: { schema: JSONSchema; path?: string }) {
   const { root, form } = useSettings();
   const s = resolve(root, schema);
   const groups = groupsOf(root, s).filter((g) => g.title);
-  const slugs = groups.map((g) => groupSlug(g.title));
-  const [current, setCurrent] = useState(slugs[0]);
   // "1" on, "0" off, "-" for a group that is not a block.
   const states = useStore(form.store, (st) =>
     groups
@@ -311,7 +308,19 @@ export function GroupNav({ schema, path = "" }: { schema: JSONSchema; path?: str
       })
       .join(""),
   );
-  const list = slugs.join(" ");
+  const items = groups.map((g, i) => ({
+    slug: groupSlug(g.title),
+    title: g.title,
+    state: states[i] === "-" ? undefined : states[i] === "1" ? "On" : "Off",
+  }));
+  return <SectionNav items={items} />;
+}
+
+/** SectionNav links to the cards with the given anchors and marks the one in view.
+ * Beside the cards from xl, above them, sticking to the top, below. */
+export function SectionNav({ items }: { items: { slug: string; title: string; state?: string }[] }) {
+  const list = items.map((i) => i.slug).join(" ");
+  const [current, setCurrent] = useState(items[0]?.slug);
   useEffect(() => {
     const ids = list.split(" ");
     const seen = new Set<string>();
@@ -338,20 +347,18 @@ export function GroupNav({ schema, path = "" }: { schema: JSONSchema; path?: str
       aria-label="Settings groups"
       className="sticky top-0 z-10 mb-4 flex gap-1 overflow-x-auto bg-background/88 py-2 backdrop-blur-md xl:top-4 xl:mb-0 xl:flex-col xl:self-start xl:overflow-visible xl:bg-transparent xl:py-0 xl:backdrop-blur-none"
     >
-      {groups.map((g, i) => (
+      {items.map((g) => (
         <a
-          key={g.title}
-          href={`#${slugs[i]}`}
-          aria-current={slugs[i] === current ? "location" : undefined}
+          key={g.slug}
+          href={`#${g.slug}`}
+          aria-current={g.slug === current ? "location" : undefined}
           className={cn(
             "flex flex-none items-center gap-2.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
-            slugs[i] === current && "bg-accent",
+            g.slug === current && "bg-accent",
           )}
         >
           <span className="flex-1 font-medium">{g.title}</span>
-          {states[i] !== "-" && (
-            <span className="text-muted-foreground text-xs">{states[i] === "1" ? "On" : "Off"}</span>
-          )}
+          {g.state && <span className="text-muted-foreground text-xs">{g.state}</span>}
         </a>
       ))}
     </nav>

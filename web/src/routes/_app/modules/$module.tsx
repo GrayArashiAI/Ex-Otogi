@@ -9,7 +9,7 @@ import { Card, CardHeader, CardInset, rows } from "@/components/card";
 import { LoadError } from "@/components/load-error";
 import { Notice } from "@/components/notice";
 import { NotFound } from "@/components/route-states";
-import { ItemTop, PagedAfter, PagedBody } from "@/components/settings/item-pages";
+import { ItemTop, PagedBody } from "@/components/settings/item-pages";
 import { itemOf, type JSONSchema, summaryList } from "@/components/settings/schema";
 import { SettingsCard } from "@/components/settings/settings-card";
 import { addingOf, type SettingsSearch, settingsSearch } from "@/components/settings/settings-search";
@@ -129,14 +129,7 @@ function ModuleSettings({
           adding={adding}
           onAdded={onAdded}
           top={item && <ItemTop module={m.id} sel={item} />}
-          body={<PagedBody module={m} sel={item} go={go} />}
-          after={
-            !item && (
-              <PagedAfter module={m}>
-                <Activity module={m} />
-              </PagedAfter>
-            )
-          }
+          body={<PagedBody module={m} sel={item} go={go} activity={<Activity module={m} />} />}
         />
       </div>
     );

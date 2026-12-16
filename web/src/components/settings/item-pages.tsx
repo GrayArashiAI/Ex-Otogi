@@ -23,6 +23,7 @@ import {
   badges,
   blank,
   claimed,
+  groupSlug,
   groupsOf,
   type itemOf,
   type JSONSchema,
@@ -34,7 +35,7 @@ import {
   shared,
   summaryList,
 } from "./schema";
-import { FieldList, GroupCard, GroupNav, InGroups, Row, useSettings } from "./schema-form";
+import { cardClass, FieldList, GroupCard, GroupNav, InGroups, Row, SectionNav, useSettings } from "./schema-form";
 import { itemAddress, newItemAddress, type SettingsSearch } from "./settings-search";
 
 type Module = Schemas["Module"];
@@ -116,7 +117,18 @@ export function ItemTop({ module, sel }: { module: string; sel: Selection }) {
 }
 
 /** PagedBody is the settings card's body: the list of items, or the page of one. */
-export function PagedBody({ module, sel, go }: { module: Module; sel: Selection; go: Go }) {
+export function PagedBody({
+  module,
+  sel,
+  go,
+  activity,
+}: {
+  module: Module;
+  sel: Selection;
+  go: Go;
+  /** activity ends the module's page, under its own anchor. */
+  activity: ReactNode;
+}) {
   const a = useAgents(sel);
   const { added } = useSettings();
   useHashScroll(sel ? `${sel.list}/${sel.item ?? sel.index}` : "");
@@ -131,7 +143,7 @@ export function PagedBody({ module, sel, go }: { module: Module; sel: Selection;
   useEffect(() => {
     settle();
   }, [a.value, a.key, a.unsaved]);
-  if (!sel) return <ListPage module={module} go={go} />;
+  if (!sel) return <ListPage module={module} go={go} activity={activity} />;
   if (!a.value) {
     if (sel.index !== undefined) return null;
     return (
@@ -149,7 +161,7 @@ export function PagedBody({ module, sel, go }: { module: Module; sel: Selection;
 }
 
 /** ListPage is the module's page: its items, then the rest of its settings. */
-function ListPage({ module, go }: { module: Module; go: Go }) {
+function ListPage({ module, go, activity }: { module: Module; go: Go; activity: ReactNode }) {
   const { root, form, forget, swap, add, added } = useSettings();
   const a = useAgents(undefined);
   const ordered = a.listSchema["x-ordered"];
@@ -165,116 +177,132 @@ function ListPage({ module, go }: { module: Module; go: Go }) {
     form.setFieldValue(a.list, items);
     swap(a.list, i, to);
   };
+  const groups = rest ? groupsOf(root, rest) : [];
+  // A group without a title is the one of the field it holds.
+  const nameOf = (g: { title: string; keys: string[] }) => g.title || label(g.keys[0] ?? "");
+  const items = [
+    { slug: "group-agents", title: label(a.list) },
+    ...groups.map((g) => ({ slug: groupSlug(nameOf(g)), title: nameOf(g) })),
+    { slug: "group-activity", title: "Activity" },
+  ];
   return (
-    <div className="flex flex-col gap-4">
-      <Card>
-        <CardHeader title={label(a.list)} description={a.listSchema.description} />
-        <CardInset>
-          <ul className={rows}>
-            {a.values.map((v, i) => {
-              const value = record(v);
-              const key = typeof value[a.keyField] === "string" ? (value[a.keyField] as string) : "";
-              const unsaved = !key || added.has(`${a.list}[${i}]`);
-              const chats = module.allowlists.find((l) => l.name === key)?.chats;
-              const title = titleOf(a.keyField, value) ?? `New ${a.one}`;
-              return (
-                // biome-ignore lint/suspicious/noArrayIndexKey: items have no identity until named
-                <li key={i} className="flex items-center gap-1 py-2">
-                  <Link
-                    to="/modules/$module"
-                    params={{ module: module.id }}
-                    search={unsaved ? newItemAddress(a.list, i) : itemAddress(a.list, key)}
-                    className="hit-target relative flex min-w-0 flex-1 items-center gap-3 rounded-md py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium text-sm">
-                        {title}
-                        {Boolean(value.label) && key && (
-                          <span className="ml-2 font-mono font-normal text-muted-foreground text-xs">{key}</span>
-                        )}
+    <div className="xl:grid xl:grid-cols-[11rem_minmax(0,1fr)] xl:gap-6">
+      <SectionNav items={items} />
+      <div className="flex min-w-0 flex-col gap-4">
+        <Card id="group-agents" className={cardClass}>
+          <CardHeader title={label(a.list)} description={a.listSchema.description} />
+          <CardInset>
+            <ul className={rows}>
+              {a.values.map((v, i) => {
+                const value = record(v);
+                const key = typeof value[a.keyField] === "string" ? (value[a.keyField] as string) : "";
+                const unsaved = !key || added.has(`${a.list}[${i}]`);
+                const chats = module.allowlists.find((l) => l.name === key)?.chats;
+                const title = titleOf(a.keyField, value) ?? `New ${a.one}`;
+                return (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: items have no identity until named
+                  <li key={i} className="flex items-center gap-1 py-2">
+                    <Link
+                      to="/modules/$module"
+                      params={{ module: module.id }}
+                      search={unsaved ? newItemAddress(a.list, i) : itemAddress(a.list, key)}
+                      className="hit-target relative flex min-w-0 flex-1 items-center gap-3 rounded-md py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium text-sm">
+                          {title}
+                          {Boolean(value.label) && key && (
+                            <span className="ml-2 font-mono font-normal text-muted-foreground text-xs">{key}</span>
+                          )}
+                        </span>
+                        <span className="block truncate font-mono text-muted-foreground text-xs">
+                          {summaryOf(summary, value).join(" · ")}
+                        </span>
                       </span>
-                      <span className="block truncate font-mono text-muted-foreground text-xs">
-                        {summaryOf(summary, value).join(" · ")}
+                      <span className="flex flex-wrap justify-end gap-1">
+                        {badges(root, a.item, value).map((b) => (
+                          <Badge key={b} variant="outline">
+                            {b}
+                          </Badge>
+                        ))}
                       </span>
-                    </span>
-                    <span className="flex flex-wrap justify-end gap-1">
-                      {badges(root, a.item, value).map((b) => (
-                        <Badge key={b} variant="outline">
-                          {b}
-                        </Badge>
-                      ))}
-                    </span>
-                    {chats !== undefined && (
-                      <span className="flex-none text-muted-foreground text-xs tabular">
-                        {chats} {chats === 1 ? "chat" : "chats"}
-                      </span>
+                      {chats !== undefined && (
+                        <span className="flex-none text-muted-foreground text-xs tabular">
+                          {chats} {chats === 1 ? "chat" : "chats"}
+                        </span>
+                      )}
+                      <ChevronRight className="size-4 flex-none text-muted-foreground" />
+                    </Link>
+                    {ordered && (
+                      <>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`Move ${title} up`}
+                          disabled={i === 0}
+                          onClick={() => move(i, i - 1)}
+                        >
+                          <ArrowUp />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`Move ${title} down`}
+                          disabled={i === a.values.length - 1}
+                          onClick={() => move(i, i + 1)}
+                        >
+                          <ArrowDown />
+                        </Button>
+                      </>
                     )}
-                    <ChevronRight className="size-4 flex-none text-muted-foreground" />
-                  </Link>
-                  {ordered && (
-                    <>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Move ${title} up`}
-                        disabled={i === 0}
-                        onClick={() => move(i, i - 1)}
-                      >
-                        <ArrowUp />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Move ${title} down`}
-                        disabled={i === a.values.length - 1}
-                        onClick={() => move(i, i + 1)}
-                      >
-                        <ArrowDown />
-                      </Button>
-                    </>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Remove ${title}`}
-                    onClick={() => {
-                      form.setFieldValue(
-                        a.list,
-                        a.values.filter((_, at) => at !== i),
-                      );
-                      forget(a.list, i);
-                    }}
-                  >
-                    <Trash2 />
-                  </Button>
-                </li>
-              );
-            })}
-            <li className="py-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  form.setFieldValue(a.list, [...a.values, blank(root, a.item)]);
-                  add(`${a.list}[${a.values.length}]`);
-                  go(newItemAddress(a.list, a.values.length));
-                }}
-              >
-                <Plus /> Add {a.one}
-              </Button>
-            </li>
-          </ul>
-        </CardInset>
-      </Card>
-      {rest && (
-        <InGroups value>
-          <div className="flex flex-col gap-4">
-            {groupsOf(root, rest).map((g) => (
-              <GroupCard key={g.title} group={g} schema={rest} path="" anchored={g.title !== ""} />
-            ))}
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Remove ${title}`}
+                      onClick={() => {
+                        form.setFieldValue(
+                          a.list,
+                          a.values.filter((_, at) => at !== i),
+                        );
+                        forget(a.list, i);
+                      }}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </li>
+                );
+              })}
+              <li className="py-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    form.setFieldValue(a.list, [...a.values, blank(root, a.item)]);
+                    add(`${a.list}[${a.values.length}]`);
+                    go(newItemAddress(a.list, a.values.length));
+                  }}
+                >
+                  <Plus /> Add {a.one}
+                </Button>
+              </li>
+            </ul>
+          </CardInset>
+        </Card>
+        {rest && (
+          <InGroups value>
+            <div className="flex flex-col gap-4">
+              {groups.map((g) => (
+                <GroupCard key={g.title} group={g} schema={rest} path="" anchored={groupSlug(nameOf(g))} />
+              ))}
+            </div>
+          </InGroups>
+        )}
+        <PagedAfter module={module}>
+          <div id="group-activity" className={cardClass}>
+            {activity}
           </div>
-        </InGroups>
-      )}
+        </PagedAfter>
+      </div>
     </div>
   );
 }
@@ -488,13 +516,13 @@ function ListRow({
 
 /** PagedAfter follows the module's page: the allowlists that neither belong
  * to an item nor sit beside a field, then what the module has to say for itself. */
-export function PagedAfter({ module, children }: { module: Module; children: ReactNode }) {
+function PagedAfter({ module, children }: { module: Module; children: ReactNode }) {
   const { root } = useSettings();
   const a = useAgents(undefined);
   const keys = new Set(a.values.map((v) => record(v)[a.keyField]));
   const props = [...properties(root), ...properties(a.item)].map(([, p]) => p);
   return (
-    <div className="mt-4 flex flex-col gap-4">
+    <>
       {module.allowlists.map(
         (l, i) =>
           !keys.has(l.name) &&
@@ -509,6 +537,6 @@ export function PagedAfter({ module, children }: { module: Module; children: Rea
           ),
       )}
       {children}
-    </div>
+    </>
   );
 }
