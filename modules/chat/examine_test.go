@@ -87,7 +87,13 @@ func TestExamineShowsIDs(t *testing.T) {
 		t.Fatalf("otogi's turn %q, tools %+v", turn, req.Tools)
 	}
 	req = h.llm["sol"].requests[0]
-	if turn := lastUserText(req); !strings.Contains(turn, `<photo id="`+mediaIDOf(string(first.SourceID), 0)+`">a tank</photo>`) || offers(req, examineTool) {
+	turn = lastUserText(req)
+	for _, id := range []string{mediaIDOf(string(first.SourceID), 0), mediaIDOf(string(quoted.SourceID), 0), mediaIDOf(string(asked.SourceID), 0)} {
+		if !strings.Contains(turn, `<photo id="`+id+`">a tank</photo>`) {
+			t.Errorf("sol's turn lacks %s: %q", id, turn)
+		}
+	}
+	if offers(req, examineTool) {
 		t.Fatalf("sol's turn %q, tools %+v", turn, req.Tools)
 	}
 }
