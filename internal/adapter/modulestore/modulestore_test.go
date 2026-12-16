@@ -408,3 +408,40 @@ func TestMigrationAddsTheProviderOnlyWhenItCan(t *testing.T) {
 		})
 	}
 }
+
+// Every saved revision of the chat module drops media.examine from its
+// profiles, in the profiles' order, and nothing else of any revision changes.
+func TestMigrationDropsChatExamine(t *testing.T) {
+	ctx := context.Background()
+	db, provider := migrateTo8(t)
+	if _, err := provider.UpTo(ctx, 9); err != nil {
+		t.Fatal(err)
+	}
+	insertRevisions(t, db, []savedRevision{
+		{"chat", 1, true, `{"profiles":[{"name":"a","media":{"examine":{"timeout":"30s"},"as_text":true}},{"name":"b","model":"m"}],"other":1}`},
+		{"chat", 2, false, `{"profiles":[{"name":"a","media":{"examine":{}}}]}`},
+		{"chat", 3, true, `{"other":1}`},
+		{"decision", 1, true, `{"profiles":[{"name":"a","media":{"examine":{"timeout":"30s"},"as_text":true}}]}`},
+	})
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := revisionsOf(t, db, "chat")
+	want := []string{
+		`1 true {"profiles":[{"name":"a","media":{"as_text":true}},{"name":"b","model":"m"}],"other":1} Tundra`,
+		`2 false {"profiles":[{"name":"a","media":{}}]} Tundra`,
+		`3 true {"other":1} Tundra`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("chat =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	got = revisionsOf(t, db, "decision")
+	want = []string{`1 true {"profiles":[{"name":"a","media":{"examine":{"timeout":"30s"},"as_text":true}}]} Tundra`}
+	if !slices.Equal(got, want) {
+		t.Errorf("decision = %v, want %v", got, want)
+	}
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM module_settings WHERE module = 'chat' AND by = 'Tundra' AND at = 1000 + revision").Scan(&n); err != nil || n != 3 {
+		t.Errorf("by and at kept on %d of 3 chat revisions, %v", n, err)
+	}
+}
