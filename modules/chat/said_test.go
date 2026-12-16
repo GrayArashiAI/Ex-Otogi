@@ -73,7 +73,7 @@ func TestAgentLineOfMediaOnly(t *testing.T) {
 	said.final, _ = present(h.m.byName["otogi"], call, otogi.Message{Roots: []otogi.PartID{"cat"}, Parts: []otogi.Part{photo("cat")}}, true, nil)
 	h.echo(said)
 	h.mustHandle(h.message("Bob", "otogi nice"))
-	if got := lastUserText(h.llm["otogi"].requests[1]); !strings.Contains(got, `from="Otogi" by="agent" reply_to="1"><photo/>`) || strings.Contains(got, "**") {
+	if got := lastUserText(h.llm["otogi"].requests[1]); !strings.Contains(got, `from="Otogi" by="agent" reply_to="1"><photo id="`+mediaIDOf(string(said.ref.SourceEvent), 0)+`"/>`) || strings.Contains(got, "**") {
 		t.Fatalf("recent messages %q", got)
 	}
 }

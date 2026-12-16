@@ -45,10 +45,6 @@ type Description struct {
 	// Sticker is the number of the kept sticker the media is, 0 when it is
 	// not one. Summary is then the sticker's description.
 	Sticker int
-	// ID names the media to an agent, for Examine: the first six hex digits
-	// of the digest it is described under. Empty for a kept sticker, which
-	// its number names.
-	ID string
 }
 
 var (

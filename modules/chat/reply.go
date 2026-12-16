@@ -507,13 +507,14 @@ func (m *Module) userContent(ctx context.Context, e otogi.Event, inv otogi.Invoc
 				q.Media = nil
 				if qx, err := m.lineMsg(ctx, to, q, lineView{}); err == nil && (len(qx.body.Parts) > 0 || len(media) > 0) {
 					var shown []shownMedia
-					for _, md := range media {
+					for i, md := range media {
+						id := mediaIDOf(x.replied, i)
 						if asText {
-							qx.body = llm.Join(qx.body, m.keptPart(ctx, to, md, p.ids()))
+							qx.body = llm.Join(qx.body, m.keptPart(ctx, to, md, id))
 							continue
 						}
 						sh := m.loadMedia(ctx, inv, to, md)
-						qx.body = llm.Join(qx.body, sh.message(md))
+						qx.body = llm.Join(qx.body, sh.message(md, id))
 						shown = append(shown, sh)
 					}
 					qx.shown = shown
@@ -533,7 +534,12 @@ func (m *Module) userContent(ctx context.Context, e otogi.Event, inv otogi.Invoc
 			x.to = toWhom(p, l)
 		}
 	}
+	place := 0 // among the message's media
 	for i, part := range e.Message.Parts {
+		id := ""
+		if part.Media != nil {
+			id, place = mediaIDOf(string(e.SourceID), place), place+1
+		}
 		switch {
 		case part.Kind == otogi.PartText:
 			body, annotations := part.Text, part.Annotations
@@ -543,9 +549,9 @@ func (m *Module) userContent(ctx context.Context, e otogi.Event, inv otogi.Invoc
 			body, annotations = nameOnly(body, annotations)
 			x.body = llm.Join(x.body, otogi.TextMessage(escapedText(body, annotations)))
 		case part.Media != nil && asText:
-			x.body = llm.Join(x.body, m.describedPart(ctx, to, *part.Media, until, p.ids()))
+			x.body = llm.Join(x.body, m.describedPart(ctx, to, *part.Media, until, id))
 		case part.Media != nil:
-			x.body = llm.Join(x.body, m.mediaPart(ctx, inv, to, *part.Media))
+			x.body = llm.Join(x.body, m.mediaPart(ctx, inv, to, *part.Media, id))
 		default:
 			x.body = llm.Join(x.body, otogi.TextMessage(xmlText.Replace(describe(part))))
 		}
@@ -569,7 +575,7 @@ type lineView struct {
 
 // view is how p's agent reads a transcript line.
 func (m *Module) view(p *profile) lineView {
-	return lineView{described: p.Media != nil, ids: p.ids(), limit: m.cfg.DescribedText, addressees: p}
+	return lineView{described: p.Media != nil, ids: true, limit: m.cfg.DescribedText, addressees: p}
 }
 
 // lineMsg is a transcript line as a message: its sender as said finds them,
@@ -606,19 +612,25 @@ func (m *Module) lineMsg(ctx context.Context, to otogi.Destination, l line, v li
 	if text != "" {
 		add(otogi.TextMessage(xmlText.Replace(text)))
 	}
+	idOf := func(i int) string {
+		if v.ids {
+			return mediaIDOf(l.SourceID, i)
+		}
+		return ""
+	}
 	switch {
 	case l.Sticker != "":
 		add(otogi.TextMessage(stickerElement(l.Sticker)))
 	case len(v.shown) > 0:
 		for i, md := range l.Media {
 			sh := v.shown[i]
-			add(otogi.TextMessage(m.describedElement(ctx, to, md, v.described, v.ids, v.limit, sh.note)))
+			add(otogi.TextMessage(m.describedElement(ctx, to, md, v.described, idOf(i), v.limit, sh.note)))
 			if sh.part != nil {
 				parts = append(parts, *sh.part)
 			}
 		}
 	case len(l.Media) > 0:
-		add(otogi.TextMessage(m.mediaXML(ctx, to, l.Media, v.described, v.ids, v.limit)))
+		add(otogi.TextMessage(m.mediaXML(ctx, to, l.SourceID, l.Media, v.described, v.ids, v.limit)))
 	}
 	x.body = concat(parts)
 	return x, nil
@@ -691,18 +703,21 @@ type shownMedia struct {
 
 // message is the media on its own: its picture in an element of its kind, or
 // an element saying why there is none.
-func (s shownMedia) message(md otogi.Media) otogi.Message {
+func (s shownMedia) message(md otogi.Media, id string) otogi.Message {
 	if s.part == nil {
-		return otogi.TextMessage(mediaElement(md, nil, 0, false, s.note))
+		return otogi.TextMessage(mediaElement(md, nil, 0, id, s.note))
 	}
-	name := mediaName(md)
-	return concat([]otogi.Message{otogi.TextMessage("<" + name + ">"), *s.part, otogi.TextMessage("</" + name + ">")})
+	name, open := mediaName(md), "<"+mediaName(md)
+	if id != "" {
+		open += ` id="` + id + `"`
+	}
+	return concat([]otogi.Message{otogi.TextMessage(open + ">"), *s.part, otogi.TextMessage("</" + name + ">")})
 }
 
 // mediaPart fetches media for the model, or describes it when it is too
 // large or cannot be fetched.
-func (m *Module) mediaPart(ctx context.Context, inv otogi.Invocation, from otogi.Destination, media otogi.Media) otogi.Message {
-	return m.loadMedia(ctx, inv, from, media).message(media)
+func (m *Module) mediaPart(ctx context.Context, inv otogi.Invocation, from otogi.Destination, media otogi.Media, id string) otogi.Message {
+	return m.loadMedia(ctx, inv, from, media).message(media, id)
 }
 
 // loadMedia fetches media for the model. Media the platform transcribed

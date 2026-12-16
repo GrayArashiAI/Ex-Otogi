@@ -90,11 +90,11 @@ func TestMemoryRequestsEscapeWhatPeopleWrote(t *testing.T) {
 }
 
 // A quote of a message the request does not show gives its media no id,
-// which neither examine_media nor resend_media could find there.
+// which the media tools could not find there.
 func TestHistoryQuoteMediaHasNoID(t *testing.T) {
 	t.Parallel()
 	p := examiner("otogi")
-	p.Media.Resend = true
+	p.Media.Examine = nil
 	p.Context = ptr(2)
 	h, _ := newExamineHarness(t, p)
 	h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
@@ -106,7 +106,7 @@ func TestHistoryQuoteMediaHasNoID(t *testing.T) {
 	if !strings.Contains(text, `<quote time="`+at(1)+`" from="Alice"><photo>a tank</photo></quote>nice tank`) {
 		t.Fatalf("the history shows no quote of the photo:\n%s", text)
 	}
-	if strings.Contains(text, "00a0a6") {
+	if strings.Contains(text, mediaIDOf("m1", 0)) {
 		t.Errorf("a media id in\n%s", text)
 	}
 }

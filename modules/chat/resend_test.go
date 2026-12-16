@@ -50,12 +50,12 @@ func TestResend(t *testing.T) {
 		h, media := newExamineHarness(t, resenderProfile("otogi"))
 		media.originals = map[string]bool{"tank": kept}
 		p := h.llm["otogi"]
-		p.responses = []llm.Response{resends("Here it is.", "#00a0a6")}
+		p.responses = []llm.Response{resends("Here it is.", "#"+tankID)}
 		h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
 		ask := h.message("Bob", "otogi send that tank again")
 		h.mustHandle(ask)
 		req := p.requests[0]
-		if !strings.Contains(lastUserText(req), `<photo id="00a0a6">a tank</photo>`) || !offers(req, resendTool) || offers(req, examineTool) {
+		if !strings.Contains(lastUserText(req), `<photo id="`+tankID+`">a tank</photo>`) || !offers(req, resendTool) || offers(req, examineTool) {
 			t.Fatalf("kept %v: turn %q, tools %+v", kept, lastUserText(req), req.Tools)
 		}
 		if len(p.requests) != 1 || h.streams[0].final.PlainText() != "Here it is." {
@@ -75,7 +75,7 @@ func TestResend(t *testing.T) {
 		}
 		r, payload := lastReplyRecord(t, h)
 		resent, ok := payload["resent"].(*sentPicture)
-		if r.Outcome != "ok" || !ok || resent.ID != "00a0a6" || resent.Ref == "" {
+		if r.Outcome != "ok" || !ok || resent.ID != tankID || resent.Ref == "" {
 			t.Fatalf("kept %v: record %v %+v", kept, r.Outcome, payload)
 		}
 
@@ -85,7 +85,7 @@ func TestResend(t *testing.T) {
 		h.mustHandle(echoed(h, resent.Ref, "[image]"))
 		p.responses = []llm.Response{answer("A tank.")}
 		h.mustHandle(h.message("Carol", "otogi what did you just send?"))
-		if got := lastUserText(p.requests[1]); !strings.Contains(got, `from="otogi" by="agent"><photo id="00a0a6">a tank</photo>`) || strings.Contains(got, "[image]") {
+		if got := lastUserText(p.requests[1]); !strings.Contains(got, `from="otogi" by="agent"><photo id="`+mediaIDOf(resent.Ref, 0)+`">a tank</photo>`) || strings.Contains(got, "[image]") {
 			t.Fatalf("kept %v: recent messages %q", kept, got)
 		}
 	}
@@ -103,15 +103,15 @@ func TestOnePictureOrStickerPerReply(t *testing.T) {
 		slot  string
 		calls int
 	}{
-		{"two pictures", resends("", "#00a0a6", "#00a0a6"), pictureSlot, 2},
+		{"two pictures", resends("", "#"+tankID, "#"+tankID), pictureSlot, 2},
 		{"a picture, then a sticker", func() llm.Response {
-			r := resends("", "#00a0a6")
+			r := resends("", "#"+tankID)
 			r.Turn.Calls = append(r.Turn.Calls, picks("", 1).Turn.Calls...)
 			return r
 		}(), pictureSlot, 2},
 		{"a sticker, then a picture", func() llm.Response {
 			r := picks("", 1)
-			r.Turn.Calls = append(r.Turn.Calls, resends("", "#00a0a6").Turn.Calls...)
+			r.Turn.Calls = append(r.Turn.Calls, resends("", "#"+tankID).Turn.Calls...)
 			return r
 		}(), stickerSlot, 2},
 	} {
@@ -144,11 +144,11 @@ func TestResendFailures(t *testing.T) {
 		{"not an ID", "photo", nil, `"photo": want the id of its element, such as 2ce7ad`},
 		{"a kept sticker", "sticker 3", nil, "that is a kept sticker: send it with send_sticker"},
 		{"not shown", "#ffffff", nil, "no picture #ffffff in this chat's recent messages"},
-		{"a video", "#0c1d00", nil, "videos cannot be sent again"},
-		{"not fetched", "#00a0a6", func(h *harness, _ *describer) { h.fetchErr = errors.New("404") }, "its original can no longer be fetched; say so in words"},
+		{"a video", "#" + mediaIDOf("m1", 1), nil, "videos cannot be sent again"},
+		{"not fetched", "#" + tankID, func(h *harness, _ *describer) { h.fetchErr = errors.New("404") }, "its original can no longer be fetched; say so in words"},
 	} {
 		h, media := newExamineHarness(t, resenderProfile("otogi"))
-		media.kept["clip"] = mediasvc.Description{Kind: mediasvc.KindVideo, Summary: "a tank driving", ID: "0c1d00"}
+		media.kept["clip"] = mediasvc.Description{Kind: mediasvc.KindVideo, Summary: "a tank driving"}
 		if c.setup != nil {
 			c.setup(h, media)
 		}
@@ -177,7 +177,7 @@ func TestResendRefused(t *testing.T) {
 	media.originals = map[string]bool{"tank": true}
 	h.sendErr, h.failSlot = errors.New("upload refused"), pictureSlot
 	p := h.llm["otogi"]
-	p.responses = []llm.Response{resends("Here.", "#00a0a6"), answer("It won't go through, sorry.")}
+	p.responses = []llm.Response{resends("Here.", "#"+tankID), answer("It won't go through, sorry.")}
 	h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
 	h.mustHandle(h.message("Bob", "otogi again"))
 	if len(p.requests) != 2 {
@@ -225,10 +225,10 @@ func TestFailedPictureKeepsOrder(t *testing.T) {
 	h, media := newExamineHarness(t, prof)
 	media.originals = map[string]bool{"tank": true}
 	h.sendErr, h.failSlot = errors.New("upload refused"), pictureSlot
-	look := examining("#00a0a6", "what is it?")
+	look := examining("#"+tankID, "what is it?")
 	look.Turn.Content = otogi.TextMessage("Let me look.")
 	p := h.llm["otogi"]
-	p.responses = []llm.Response{look, resends("It's a tank.", "#00a0a6"), answer("The picture won't go, though.")}
+	p.responses = []llm.Response{look, resends("It's a tank.", "#"+tankID), answer("The picture won't go, though.")}
 	h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
 	h.mustHandle(h.message("Bob", "otogi what is that? send it again"))
 	if len(h.streams) != 2 || h.streams[0].final.PlainText() != "Let me look." || h.streams[0].ref.SourceEvent != "agent-1" ||
@@ -249,14 +249,14 @@ func TestAfterFailureOnlyWords(t *testing.T) {
 		after []llm.Response
 		want  string
 	}{
-		{"calls again", []llm.Response{resends("", "#00a0a6"), answer("Sorry, it won't go.")}, "Sorry, it won't go."},
+		{"calls again", []llm.Response{resends("", "#"+tankID), answer("Sorry, it won't go.")}, "Sorry, it won't go."},
 		{"writes nothing", []llm.Response{answer("")}, ""},
 	} {
 		h, media := newExamineHarness(t, resenderProfile("otogi"))
 		media.originals = map[string]bool{"tank": true}
 		h.sendErr, h.failSlot = errors.New("upload refused"), pictureSlot
 		p := h.llm["otogi"]
-		p.responses = append([]llm.Response{resends("", "#00a0a6")}, c.after...)
+		p.responses = append([]llm.Response{resends("", "#"+tankID)}, c.after...)
 		h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
 		h.mustHandle(h.message("Bob", "otogi again"))
 		if c.want == "" {
@@ -279,7 +279,7 @@ func TestAfterFailureOnlyWords(t *testing.T) {
 func TestSentPictureAsksNothingMore(t *testing.T) {
 	h, media := newExamineHarness(t, resenderProfile("otogi"))
 	media.originals = map[string]bool{"tank": true}
-	h.llm["otogi"].responses = []llm.Response{resends("", "#00a0a6")}
+	h.llm["otogi"].responses = []llm.Response{resends("", "#"+tankID)}
 	h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
 	h.mustHandle(h.message("Bob", "otogi again"))
 	if _, payload := lastReplyRecord(t, h); len(h.llm["otogi"].requests) != 1 || payload["after_failure"] != nil {
@@ -303,7 +303,7 @@ func TestResentPictureReadsAsItsOriginal(t *testing.T) {
 	plain.Media = nil
 	h, _ := newExamineHarness(t, resenderProfile("otogi"), plain)
 	p := h.llm["otogi"]
-	p.responses = []llm.Response{resends("", "#00a0a6")}
+	p.responses = []llm.Response{resends("", "#"+tankID)}
 	h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
 	h.mustHandle(h.message("Bob", "otogi send that tank again"))
 	_, payload := lastReplyRecord(t, h)
@@ -312,20 +312,20 @@ func TestResentPictureReadsAsItsOriginal(t *testing.T) {
 
 	h.llm["luna"].responses = []llm.Response{answer("A picture.")}
 	h.mustHandle(h.message("Carol", "luna what did otogi send?"))
-	if got := lastUserText(h.llm["luna"].requests[0]); !strings.Contains(got, `from="otogi" by="agent"><photo/>`) || strings.Contains(got, "[image]") {
+	if got := lastUserText(h.llm["luna"].requests[0]); !strings.Contains(got, `from="otogi" by="agent"><photo id="`+mediaIDOf(ref, 0)+`"/>`) || strings.Contains(got, "[image]") {
 		t.Fatalf("recent messages without descriptions %q", got)
 	}
 
 	p.responses = []llm.Response{answer("Yes.")}
 	h.mustHandle(h.message("Dave", "otogi is this a tank?", replyingTo(ref)))
-	if got := lastUserText(p.requests[len(p.requests)-1]); !strings.Contains(got, `<photo id="00a0a6">a tank</photo>`) {
+	if got := lastUserText(p.requests[len(p.requests)-1]); !strings.Contains(got, `<photo id="`+tankID+`">a tank</photo>`) {
 		t.Fatalf("quote %q", got)
 	}
 }
 
 // The ID is taken as the chat shows it, and with the # it used to have.
 func TestResendTakesTheIDAsShown(t *testing.T) {
-	for _, id := range []string{"00a0a6", "#00a0a6"} {
+	for _, id := range []string{tankID, "#" + tankID} {
 		h, _ := newExamineHarness(t, resenderProfile("otogi"))
 		h.llm["otogi"].responses = []llm.Response{resends("Here.", id)}
 		h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
@@ -334,5 +334,22 @@ func TestResendTakesTheIDAsShown(t *testing.T) {
 		if len(rec) != 1 || rec[0]["error"] != nil || len(h.sends) != 1 || h.sends[0].slot != pictureSlot {
 			t.Fatalf("%q: chat.tool %+v, sends %+v", id, rec, h.sends)
 		}
+	}
+}
+
+// A kept sticker named by its ID is not sent as a picture: the agent is told
+// its number, which send_sticker takes.
+func TestResendRefusesKeptSticker(t *testing.T) {
+	h, media := newExamineHarness(t, resenderProfile("otogi"))
+	media.kept["eku"] = mediasvc.Description{Kind: mediasvc.KindMeme, Summary: "Eku喵喵叫", Sticker: 3}
+	alice := h.message("Alice", "", withParts("", photo("eku")))
+	h.mustHandle(alice)
+	h.llm["otogi"].responses = []llm.Response{resends("", mediaIDOf(string(alice.SourceID), 0)), answer("Use the sticker.")}
+	h.mustHandle(h.message("Bob", "otogi send that again"))
+	if rec := toolRecords(h); len(rec) != 1 || rec[0]["error"] != "that is kept sticker 3: send it with send_sticker" {
+		t.Fatalf("chat.tool %+v", rec)
+	}
+	if len(h.sends) != 0 {
+		t.Fatalf("sends %+v", h.sends)
 	}
 }

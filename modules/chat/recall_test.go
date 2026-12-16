@@ -375,7 +375,7 @@ func TestParseRecall(t *testing.T) {
 // with no tag, no whom they talk to, and no picture IDs.
 func TestRecallChatXML(t *testing.T) {
 	prof := rememberer()
-	prof.Media = &MediaConfig{AsText: true, Examine: &ExamineConfig{}}
+	prof.Media = &MediaConfig{AsText: true}
 	prof.Judge = &JudgeConfig{Wake: &WakeConfig{Threshold: 0.8}, Addressees: &AddresseesConfig{People: 2}}
 	h := newJudgedExamineHarness(t, prof)
 	h.noted(chat1, "Bob likes tanks", map[string]string{"user:Bob": "Bob"}, noteDay)

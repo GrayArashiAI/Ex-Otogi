@@ -167,14 +167,9 @@ func (m *Module) sendSticker(ctx context.Context, e otogi.Event, inv otogi.Invoc
 // judgments read it: its text and media, a sticker an agent sent reading as
 // what it shows rather than as its picture.
 func (m *Module) lineText(ctx context.Context, to otogi.Destination, l line, described bool) string {
-	return m.lineWith(ctx, to, l, described, false)
-}
-
-// lineWith is lineText, the descriptions showing their media's IDs with ids.
-func (m *Module) lineWith(ctx context.Context, to otogi.Destination, l line, described, ids bool) string {
 	media := "[sticker: " + l.Sticker + "]"
 	if l.Sticker == "" {
-		media = m.mediaText(ctx, to, l.Media, described, ids)
+		media = m.mediaText(ctx, to, l.Media, described)
 	}
 	return strings.TrimSpace(strings.TrimSpace(l.Text) + " " + media)
 }

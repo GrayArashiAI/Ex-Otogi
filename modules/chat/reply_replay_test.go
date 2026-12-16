@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -437,10 +436,6 @@ type sceneDescriber struct {
 
 func (d sceneDescriber) find(m otogi.Media) (mediasvc.Description, bool) {
 	desc, ok := d.described[m.Source.URL]
-	if ok && desc.ID == "" && desc.Sticker == 0 {
-		sum := sha256.Sum256([]byte(m.Source.URL))
-		desc.ID = hex.EncodeToString(sum[:])[:6]
-	}
 	return desc, ok
 }
 

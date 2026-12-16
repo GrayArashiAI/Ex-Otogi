@@ -20,7 +20,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -272,7 +271,7 @@ func (m *Module) handleOne(ctx context.Context, e otogi.Event, inv otogi.Invocat
 	if err := m.store.put(ctx, k, d, model, m.now()); err != nil {
 		return err
 	}
-	res = result{d: withID(d, k)}
+	res = result{d: d}
 	if m.keep == 0 || p.video {
 		return nil
 	}
@@ -309,14 +308,6 @@ func (m *Module) keepAgain(ctx context.Context, inv otogi.Invocation, from otogi
 	return m.store.keepOriginal(ctx, k, chat, mediaType, data, m.now())
 }
 
-// withID gives d, described under k, its ID: none for a kept sticker.
-func withID(d contract.Description, k key) contract.Description {
-	if d.Sticker == 0 && len(k.Digest) >= 3 {
-		d.ID = hex.EncodeToString(k.Digest[:3])
-	}
-	return d
-}
-
 // kept returns what is kept of the media under k, seen in chat from: the
 // sticker it is, recorded as knownSticker records it, or else its
 // description; either way its description and look are marked seen.
@@ -330,7 +321,7 @@ func (m *Module) kept(ctx context.Context, from string, k key) (contract.Descrip
 			return d, ok, err
 		}
 	}
-	return withID(d, k), true, m.store.seen(ctx, k, m.now())
+	return d, true, m.store.seen(ctx, k, m.now())
 }
 
 // knownSticker returns the kept sticker the media under k, seen in chat
@@ -422,7 +413,7 @@ func (m *Module) Lookup(ctx context.Context, from otogi.Destination, md otogi.Me
 	if err != nil || !ok {
 		return d, ok, err
 	}
-	return withID(d, k), true, nil
+	return d, true, nil
 }
 
 // describable reports whether md is a kind of media that is described:

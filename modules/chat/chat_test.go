@@ -393,7 +393,7 @@ func TestRepliedToPictureInTheRecentChat(t *testing.T) {
 		`<msg id="1" time="` + at(1) + `" from="Bob"><photo/>{bytes of cat}</msg>` + "\n" +
 		`<msg id="2" time="` + at(2) + `" from="Bob">so</msg>` + "\n</chat>\n<answer>\n" +
 		`<msg id="3" time="` + at(3) + `" from="Alice" reply_to="1">otogi, what is this?</msg>` + "\n</answer>"
-	if got := shape(req); got != want || mediaParts(req) != 1 {
+	if got := shapeNoIDs(req); got != want || mediaParts(req) != 1 {
 		t.Fatalf("%d media parts; request:\n%s\nwant:\n%s", mediaParts(req), got, want)
 	}
 }
@@ -409,7 +409,7 @@ func TestContextIsTheRecentChat(t *testing.T) {
 	h.mustHandle(h.message("Alice", "otogi, when is the meeting? and what is this?", replyingTo("m1")))
 
 	req := h.llm["otogi"].requests[0]
-	text := lastUserText(req)
+	text := lastUserTextNoIDs(req)
 	for _, want := range []string{
 		"<chat>\n" +
 			`<msg id="1" time="` + at(2) + `" from="Bob">the **meeting** moved to 3pm</msg>` + "\n" +

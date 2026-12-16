@@ -153,36 +153,36 @@ func TestRenderQuote(t *testing.T) {
 }
 
 func TestMediaElement(t *testing.T) {
-	long := mediasvc.Description{Kind: mediasvc.KindScreenshot, Summary: "a post", Text: "line one\nline  two", ID: "2ce7ad"}
+	long := mediasvc.Description{Kind: mediasvc.KindScreenshot, Summary: "a post", Text: "line one\nline  two"}
 	tests := []struct {
 		name  string
 		md    otogi.Media
 		d     *mediasvc.Description
 		limit int
-		ids   bool
+		id    string
 		note  string
 		want  string
 	}{
-		{"photo, same kind", otogi.Media{Role: otogi.MediaImage}, &mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a tank", ID: "00a0a6"}, 0, true, "", `<photo id="00a0a6">a tank</photo>`},
-		{"no id without ids", otogi.Media{Role: otogi.MediaImage}, &mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a tank", ID: "00a0a6"}, 0, false, "", `<photo>a tank</photo>`},
-		{"different kind", otogi.Media{Role: otogi.MediaImage}, &long, 0, true, "", "<photo id=\"2ce7ad\" kind=\"screenshot\">a post<text>line one\nline  two</text></photo>"},
-		{"limit", otogi.Media{Role: otogi.MediaImage}, &long, 300, false, "", `<photo kind="screenshot">a post<text>line one line two</text></photo>`},
-		{"cut", otogi.Media{Role: otogi.MediaImage}, &mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "s", Text: "字字字字"}, 2, false, "", `<photo>s<text>字字…</text></photo>`},
-		{"other kind", otogi.Media{Role: otogi.MediaImage}, &mediasvc.Description{Kind: mediasvc.KindOther, Summary: "x"}, 0, false, "", `<photo>x</photo>`},
-		{"video", otogi.Media{Role: otogi.MediaVideo, Duration: 72 * time.Second}, &mediasvc.Description{Kind: mediasvc.KindVideo, Summary: "a song", Text: "la la", ID: "9f03c1"}, 0, true, "", `<video id="9f03c1" length="1:12">a song<said>la la</said></video>`},
-		{"kept sticker", otogi.Media{Role: otogi.MediaSticker}, &mediasvc.Description{Kind: mediasvc.KindMeme, Summary: "Eku喵喵叫", Sticker: 3, ID: "aa"}, 0, true, "", `<sticker number="3">Eku喵喵叫</sticker>`},
-		{"sticker kind meme", otogi.Media{Role: otogi.MediaSticker}, &mediasvc.Description{Kind: mediasvc.KindMeme, Summary: "m"}, 0, false, "", `<sticker kind="meme">m</sticker>`},
-		{"transcribed", otogi.Media{Role: otogi.MediaVoice, Duration: 32 * time.Second, Transcript: "你好 <3"}, nil, 0, false, "", `<voice length="0:32"><said>你好 &lt;3</said></voice>`},
-		{"undescribed", otogi.Media{Role: otogi.MediaImage}, nil, 0, false, "", `<photo/>`},
-		{"no role", otogi.Media{}, nil, 0, false, "", `<file/>`},
-		{"too large", otogi.Media{Role: otogi.MediaImage}, nil, 0, false, "too large to show", `<photo note="too large to show"/>`},
-		{"not loaded", otogi.Media{Role: otogi.MediaImage}, nil, 0, false, "could not be loaded", `<photo note="could not be loaded"/>`},
-		{"escaped", otogi.Media{Role: otogi.MediaImage}, &mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a </photo> & b"}, 0, false, "", `<photo>a &lt;/photo&gt; &amp; b</photo>`},
+		{"photo, same kind", otogi.Media{Role: otogi.MediaImage}, &mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a tank"}, 0, "00a0a6", "", `<photo id="00a0a6">a tank</photo>`},
+		{"no id", otogi.Media{Role: otogi.MediaImage}, &mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a tank"}, 0, "", "", `<photo>a tank</photo>`},
+		{"different kind", otogi.Media{Role: otogi.MediaImage}, &long, 0, "2ce7ad", "", "<photo id=\"2ce7ad\" kind=\"screenshot\">a post<text>line one\nline  two</text></photo>"},
+		{"limit", otogi.Media{Role: otogi.MediaImage}, &long, 300, "", "", `<photo kind="screenshot">a post<text>line one line two</text></photo>`},
+		{"cut", otogi.Media{Role: otogi.MediaImage}, &mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "s", Text: "字字字字"}, 2, "", "", `<photo>s<text>字字…</text></photo>`},
+		{"other kind", otogi.Media{Role: otogi.MediaImage}, &mediasvc.Description{Kind: mediasvc.KindOther, Summary: "x"}, 0, "", "", `<photo>x</photo>`},
+		{"video", otogi.Media{Role: otogi.MediaVideo, Duration: 72 * time.Second}, &mediasvc.Description{Kind: mediasvc.KindVideo, Summary: "a song", Text: "la la"}, 0, "9f03c1", "", `<video id="9f03c1" length="1:12">a song<said>la la</said></video>`},
+		{"kept sticker", otogi.Media{Role: otogi.MediaSticker}, &mediasvc.Description{Kind: mediasvc.KindMeme, Summary: "Eku喵喵叫", Sticker: 3}, 0, "aa0000", "", `<sticker number="3" id="aa0000">Eku喵喵叫</sticker>`},
+		{"sticker kind meme", otogi.Media{Role: otogi.MediaSticker}, &mediasvc.Description{Kind: mediasvc.KindMeme, Summary: "m"}, 0, "", "", `<sticker kind="meme">m</sticker>`},
+		{"transcribed", otogi.Media{Role: otogi.MediaVoice, Duration: 32 * time.Second, Transcript: "你好 <3"}, nil, 0, "", "", `<voice length="0:32"><said>你好 &lt;3</said></voice>`},
+		{"undescribed", otogi.Media{Role: otogi.MediaImage}, nil, 0, "", "", `<photo/>`},
+		{"no role", otogi.Media{}, nil, 0, "", "", `<file/>`},
+		{"too large", otogi.Media{Role: otogi.MediaImage}, nil, 0, "", "too large to show", `<photo note="too large to show"/>`},
+		{"not loaded", otogi.Media{Role: otogi.MediaImage}, nil, 0, "", "could not be loaded", `<photo note="could not be loaded"/>`},
+		{"escaped", otogi.Media{Role: otogi.MediaImage}, &mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a </photo> & b"}, 0, "", "", `<photo>a &lt;/photo&gt; &amp; b</photo>`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := mediaElement(tc.md, tc.d, tc.limit, tc.ids, tc.note); got != tc.want {
+			if got := mediaElement(tc.md, tc.d, tc.limit, tc.id, tc.note); got != tc.want {
 				t.Errorf("mediaElement = %q, want %q", got, tc.want)
 			}
 		})
@@ -516,7 +516,7 @@ func TestMediaXML(t *testing.T) {
 		"described":   {true, `<photo kind="sticker">a cat eating watermelon, content</photo> <photo/>`},
 		"undescribed": {false, "<photo/> <photo/>"},
 	} {
-		if got := h.m.mediaXML(ctx, to, media, c.described, false, 0); got != c.want {
+		if got := h.m.mediaXML(ctx, to, "src", media, c.described, false, 0); got != c.want {
 			t.Errorf("%s: mediaXML = %q, want %q", name, got, c.want)
 		}
 	}

@@ -134,11 +134,12 @@ func (l *looker) find(ctx context.Context, id string) (otogi.Media, bool, error)
 	type seen struct {
 		at time.Time
 		md otogi.Media
+		id string
 	}
 	var all []seen
 	add := func(ln line) {
-		for _, md := range ln.Media {
-			all = append(all, seen{ln.At, md})
+		for i, md := range ln.Media {
+			all = append(all, seen{ln.At, md, mediaIDOf(ln.SourceID, i)})
 		}
 	}
 	message := func(source string) error {
@@ -176,11 +177,7 @@ func (l *looker) find(ctx context.Context, id string) (otogi.Media, bool, error)
 	}
 	slices.SortStableFunc(all, func(a, b seen) int { return b.at.Compare(a.at) })
 	for _, s := range all {
-		d, ok, err := l.m.describer.Lookup(ctx, to, s.md)
-		if err != nil {
-			return otogi.Media{}, false, err
-		}
-		if ok && d.Sticker == 0 && d.ID == id {
+		if s.id == id {
 			return s.md, true, nil
 		}
 	}

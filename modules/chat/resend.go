@@ -82,6 +82,12 @@ func (r *resender) original(ctx context.Context, id string) (sent, shown otogi.M
 	if !ok {
 		return sent, shown, "", fmt.Errorf("no picture %s in this chat's recent messages", id)
 	}
+	to := r.look.a.msgs[0].Destination()
+	if d, kept, err := r.look.m.describer.Lookup(ctx, to, shown); err != nil {
+		return sent, shown, "", err
+	} else if kept && d.Sticker != 0 {
+		return sent, shown, "", fmt.Errorf("that is kept sticker %d: send it with %s", d.Sticker, stickerTool)
+	}
 	switch shown.Role {
 	case otogi.MediaImage, otogi.MediaAnimation, otogi.MediaSticker:
 	case otogi.MediaVideo:
@@ -89,7 +95,6 @@ func (r *resender) original(ctx context.Context, id string) (sent, shown otogi.M
 	default:
 		return sent, shown, "", errors.New("only pictures and animations can be sent again")
 	}
-	to := r.look.a.msgs[0].Destination()
 	sent, err = r.look.m.describer.Original(ctx, to, shown)
 	switch {
 	case err == nil:

@@ -733,7 +733,7 @@ func TestMemoryAFailingBookHoldsBackNoOther(t *testing.T) {
 // operator's, and a sender with no ID untagged. Whom a message talks to and
 // a picture's ID, which these requests do not explain, are left out.
 func TestMemoryLinesXML(t *testing.T) {
-	prof := judgedExaminer("otogi")
+	prof := judgedReader("otogi")
 	prof.Memory = &MemoryConfig{Provider: "mem", Model: "mm"}
 	h := newJudgedExamineHarness(t, prof)
 	h.m.operators = func() []string { return []string{"telegram:user:Alice"} }
@@ -773,10 +773,11 @@ func TestMemoryLinesXML(t *testing.T) {
 	}
 }
 
-// judgedExaminer is an agent that examines media and judges whom messages
+// judgedReader is an agent that reads descriptions and judges whom messages
 // talk to.
-func judgedExaminer(name string) ProfileConfig {
+func judgedReader(name string) ProfileConfig {
 	pc := examiner(name)
+	pc.Media.Examine = nil
 	pc.Judge = &JudgeConfig{Wake: &WakeConfig{Threshold: 0.8}, Addressees: &AddresseesConfig{People: 2}}
 	return pc
 }

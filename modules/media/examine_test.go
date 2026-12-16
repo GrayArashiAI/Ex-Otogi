@@ -53,7 +53,7 @@ func TestPicturesAreNotKeptByDefault(t *testing.T) {
 	if n, _ := h.originals(); n != 0 {
 		t.Fatalf("%d originals kept", n)
 	}
-	if d, ok := h.lookup(img); !ok || len(d.ID) != 6 {
+	if d, ok := h.lookup(img); !ok {
 		t.Fatalf("Lookup = %+v, %v", d, ok)
 	}
 	if _, err := h.m.Examine(context.Background(), from, img, "what is it?"); !errors.Is(err, contract.ErrNotKept) {

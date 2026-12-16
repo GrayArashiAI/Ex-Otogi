@@ -13,8 +13,11 @@ import (
 	"github.com/TundraWork/Ex-Otogi/pkg/otogi"
 )
 
-// tank is a photo's description with its ID.
-var tank = mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a tank", ID: "00a0a6"}
+// tank is a photo's description; tankID is the ID of the tank in the first
+// message of a test, whose source ID is m1.
+var tank = mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a tank"}
+
+var tankID = mediaIDOf("m1", 0)
 
 // examiner is an agent that reads descriptions and has examine_media.
 func examiner(name string) ProfileConfig {
@@ -59,25 +62,32 @@ func toolRecords(h *harness) []map[string]any {
 	return out
 }
 
-// An agent with examine_media is shown its media's IDs, in the recent chat
-// (both of Alice's pictures), in the message it answers, and in what that
-// quotes, and is offered the tool; another agent is shown neither.
+// An agent with examine_media is offered the tool; every agent is shown its
+// media's IDs, in the recent chat (both of Alice's pictures), in the message it
+// answers, and in what that quotes.
 func TestExamineShowsIDs(t *testing.T) {
 	sol := examiner("sol")
 	sol.Media.Examine = nil
 	h, _ := newExamineHarness(t, examiner("otogi"), sol)
-	h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
+	first := h.message("Alice", "", withParts("", photo("tank")))
+	h.mustHandle(first)
 	quoted := h.message("Alice", "", withParts("", photo("tank")))
 	h.mustHandle(quoted)
-	h.mustHandle(h.message("Bob", "otogi which one is it?", withParts("otogi which one is it?", photo("tank")), replyingTo(string(quoted.SourceID))))
+	asked := h.message("Bob", "otogi which one is it?", withParts("otogi which one is it?", photo("tank")), replyingTo(string(quoted.SourceID)))
+	h.mustHandle(asked)
 	h.mustHandle(h.message("Bob", "sol which one is it?"))
 	req := h.llm["otogi"].requests[0]
 	turn := lastUserText(req)
-	if strings.Count(turn, `<photo id="00a0a6">a tank</photo>`) != 3 || !offers(req, examineTool) {
+	for _, id := range []string{mediaIDOf(string(first.SourceID), 0), mediaIDOf(string(quoted.SourceID), 0), mediaIDOf(string(asked.SourceID), 0)} {
+		if !strings.Contains(turn, `<photo id="`+id+`">a tank</photo>`) {
+			t.Errorf("otogi's turn lacks %s: %q", id, turn)
+		}
+	}
+	if !offers(req, examineTool) {
 		t.Fatalf("otogi's turn %q, tools %+v", turn, req.Tools)
 	}
 	req = h.llm["sol"].requests[0]
-	if turn := lastUserText(req); strings.Contains(turn, "00a0a6") || strings.Count(turn, "<photo>a tank</photo>") != 3 || offers(req, examineTool) {
+	if turn := lastUserText(req); !strings.Contains(turn, `<photo id="`+mediaIDOf(string(first.SourceID), 0)+`">a tank</photo>`) || offers(req, examineTool) {
 		t.Fatalf("sol's turn %q, tools %+v", turn, req.Tools)
 	}
 }
@@ -88,7 +98,7 @@ func TestJudgmentsShowNoIDs(t *testing.T) {
 	media.kept["tank"] = tank
 	dec := &decider{scores: map[string]float64{"a1": 0.1}}
 	luna := judgedProfile("luna", 0.7)
-	luna.Media = &MediaConfig{AsText: true, Examine: &ExamineConfig{}}
+	luna.Media = &MediaConfig{AsText: true}
 	h := newHarnessWith(t, map[string]any{decision.Service: dec, mediasvc.Service: media, mediasvc.StickersService: newStickerBox()}, luna)
 	h.mustHandle(h.message("Bob", "", withParts("", photo("tank"))))
 	if got := dec.requests[0].State.(judgeState).History[0].Text; got != "[photo: a tank]" {
@@ -102,7 +112,7 @@ func TestExamineAnswers(t *testing.T) {
 	for _, kept := range []bool{false, true} {
 		h, media := newExamineHarness(t, examiner("otogi"))
 		media.originals = map[string]bool{"tank": kept}
-		h.llm["otogi"].responses = []llm.Response{examining("#00a0a6", "which model?"), answer("A T-72.")}
+		h.llm["otogi"].responses = []llm.Response{examining("#"+tankID, "which model?"), answer("A T-72.")}
 		h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
 		h.mustHandle(h.message("Bob", "otogi what tank is that?"))
 		want := []examineCall{{name: "tank", question: "which model?"}}
@@ -128,7 +138,7 @@ func TestExamineFindsTheThreadsMedia(t *testing.T) {
 	p := examiner("otogi")
 	p.Context = ptr(2)
 	h, media := newExamineHarness(t, p)
-	h.llm["otogi"].responses = []llm.Response{answer("Nice tank!"), examining("#00a0a6", "which model?"), answer("A T-72.")}
+	h.llm["otogi"].responses = []llm.Response{answer("Nice tank!"), examining("#"+tankID, "which model?"), answer("A T-72.")}
 	h.mustHandle(h.message("Alice", "otogi look", withParts("otogi look", photo("tank"))))
 	first := h.streams[0]
 	h.echo(first)
@@ -168,9 +178,9 @@ func TestExamineFailures(t *testing.T) {
 	}{
 		{"not an ID", "photo", nil, `"photo": want the id of its element, such as 2ce7ad, or "sticker 3"`},
 		{"not shown", "#ffffff", nil, "no media #ffffff in this chat's recent messages"},
-		{"not fetched", "#00a0a6", func(h *harness, _ *describer) { h.fetchErr = errors.New("404") }, "its original can no longer be fetched; answer from its description"},
-		{"unavailable", "#00a0a6", func(_ *harness, d *describer) { d.examineErr = otogi.ErrUnavailable }, "the media model is unavailable now; answer from its description"},
-		{"too long", "#00a0a6", func(_ *harness, d *describer) { d.examineBlock = true }, "looking took too long; answer from its description"},
+		{"not fetched", "#" + tankID, func(h *harness, _ *describer) { h.fetchErr = errors.New("404") }, "its original can no longer be fetched; answer from its description"},
+		{"unavailable", "#" + tankID, func(_ *harness, d *describer) { d.examineErr = otogi.ErrUnavailable }, "the media model is unavailable now; answer from its description"},
+		{"too long", "#" + tankID, func(_ *harness, d *describer) { d.examineBlock = true }, "looking took too long; answer from its description"},
 	} {
 		p := examiner("otogi")
 		if c.name == "too long" {
@@ -196,7 +206,7 @@ func TestExamineFailures(t *testing.T) {
 
 // The ID is taken as the chat shows it, and with the # it used to have.
 func TestExamineTakesTheIDAsShown(t *testing.T) {
-	for _, id := range []string{"00a0a6", "#00a0a6"} {
+	for _, id := range []string{tankID, "#" + tankID} {
 		h, media := newExamineHarness(t, examiner("otogi"))
 		h.llm["otogi"].responses = []llm.Response{examining(id, "which model?"), answer("A T-72.")}
 		h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))

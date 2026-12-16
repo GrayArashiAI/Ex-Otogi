@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -181,7 +182,7 @@ func TestDescriptionsInTheTranscript(t *testing.T) {
 		`<msg id="1" time="` + at(1) + `" from="Bob"><photo kind="sticker">a cat eating watermelon, content</photo>{bytes of cat}</msg>` + "\n" +
 		`<msg id="2" time="` + at(2) + `" from="Bob">and this <photo/></msg>` + "\n</chat>\n<answer>\n" +
 		`<msg id="3" time="` + at(3) + `" from="Alice" reply_to="1">otogi, what are these?</msg>` + "\n</answer>"
-	if got := shape(req); got != want || mediaParts(req) != 1 {
+	if got := shapeNoIDs(req); got != want || mediaParts(req) != 1 {
 		t.Fatalf("%d media parts; request:\n%s\nwant:\n%s", mediaParts(req), got, want)
 	}
 
@@ -190,8 +191,8 @@ func TestDescriptionsInTheTranscript(t *testing.T) {
 	h.mustHandle(h.message("Bob", "", withParts("", photo("cat"))))
 	h.mustHandle(h.message("Alice", "otogi, what is this?", replyingTo("m1")))
 	req = h.llm["otogi"].requests[0]
-	if want := `from="Bob"><photo kind="sticker">a cat eating watermelon, content</photo></msg>`; mediaParts(req) != 0 || !strings.Contains(lastUserText(req), want) {
-		t.Fatalf("as_text: %d media parts, want %q:\n%s", mediaParts(req), want, lastUserText(req))
+	if want := `from="Bob"><photo kind="sticker">a cat eating watermelon, content</photo></msg>`; mediaParts(req) != 0 || !strings.Contains(lastUserTextNoIDs(req), want) {
+		t.Fatalf("as_text: %d media parts, want %q:\n%s", mediaParts(req), want, lastUserTextNoIDs(req))
 	}
 }
 
@@ -205,8 +206,8 @@ func TestQuotedPictureIsGivenAsItself(t *testing.T) {
 	h.mustHandle(h.message("Bob", "so"))
 	h.mustHandle(h.message("Alice", "otogi, what is this?", replyingTo("m1")))
 	req := h.llm["otogi"].requests[0]
-	if n := mediaParts(req); n != 1 || !strings.Contains(lastUserText(req), `from="Bob"><photo></photo></quote>otogi, what is this?`) {
-		t.Fatalf("%d media parts, want the quoted picture:\n%s", n, lastUserText(req))
+	if n := mediaParts(req); n != 1 || !strings.Contains(lastUserTextNoIDs(req), `from="Bob"><photo></photo></quote>otogi, what is this?`) {
+		t.Fatalf("%d media parts, want the quoted picture:\n%s", n, lastUserTextNoIDs(req))
 	}
 }
 
@@ -218,7 +219,7 @@ func TestKeptStickerInTheChat(t *testing.T) {
 	h := newHarnessWith(t, map[string]any{mediasvc.Service: d}, mediaProfile(false))
 	h.mustHandle(h.message("Bob", "", withParts("", photo("eku"))))
 	h.mustHandle(h.message("Alice", "otogi, what is that?"))
-	if text := lastUserText(h.llm["otogi"].requests[0]); !strings.Contains(text, `from="Bob"><sticker number="3">Eku喵喵叫</sticker></msg>`) {
+	if text := lastUserTextNoIDs(h.llm["otogi"].requests[0]); !strings.Contains(text, `from="Bob"><sticker number="3">Eku喵喵叫</sticker></msg>`) {
 		t.Fatalf("request:\n%s", text)
 	}
 }
@@ -231,7 +232,7 @@ func TestKeptStickerWithTextInTheChat(t *testing.T) {
 	h := newHarnessWith(t, map[string]any{mediasvc.Service: d}, mediaProfile(false))
 	h.mustHandle(h.message("Bob", "", withParts("", photo("eku")))) // photo is an image
 	h.mustHandle(h.message("Alice", "otogi, what is that?"))
-	if text := lastUserText(h.llm["otogi"].requests[0]); !strings.Contains(text, `from="Bob"><sticker number="3">summary<text>喵喵叫</text></sticker></msg>`) {
+	if text := lastUserTextNoIDs(h.llm["otogi"].requests[0]); !strings.Contains(text, `from="Bob"><sticker number="3">summary<text>喵喵叫</text></sticker></msg>`) {
 		t.Fatalf("request:\n%s", text)
 	}
 }
@@ -241,7 +242,7 @@ func TestWithoutMediaNoDescriptions(t *testing.T) {
 	h := newHarnessWith(t, map[string]any{mediasvc.Service: d}, ProfileConfig{Name: "otogi", Keywords: []string{"otogi"}, Provider: "otogi", Model: "m"})
 	h.mustHandle(h.message("Bob", "", withParts("", photo("cat"))))
 	h.mustHandle(h.message("Alice", "otogi, what is that?"))
-	if text := lastUserText(h.llm["otogi"].requests[0]); !strings.Contains(text, `from="Bob"><photo/></msg>`) {
+	if text := lastUserTextNoIDs(h.llm["otogi"].requests[0]); !strings.Contains(text, `from="Bob"><photo/></msg>`) {
 		t.Fatalf("an agent without media read a description:\n%s", text)
 	}
 	if len(d.asked) != 0 {
@@ -259,14 +260,14 @@ func TestAsText(t *testing.T) {
 	}
 	h.mustHandle(h.message("Alice", "", withParts("otogi, what is this?", photo("cat"))))
 	req := h.llm["otogi"].requests[0]
-	if mediaParts(req) != 0 || !strings.Contains(lastUserText(req), `<photo kind="sticker">a cat eating watermelon, content</photo>`) {
-		t.Fatalf("as_text sent %d media parts:\n%s", mediaParts(req), lastUserText(req))
+	if mediaParts(req) != 0 || !strings.Contains(lastUserTextNoIDs(req), `<photo kind="sticker">a cat eating watermelon, content</photo>`) {
+		t.Fatalf("as_text sent %d media parts:\n%s", mediaParts(req), lastUserTextNoIDs(req))
 	}
 
 	h.mustHandle(h.message("Alice", "", withParts("otogi, and this?", photo("dog"))))
 	req = h.llm["otogi"].requests[1]
-	if mediaParts(req) != 0 || !strings.Contains(lastUserText(req), "and this?\n\n<photo/>") {
-		t.Fatalf("undescribed media under as_text: %d media parts:\n%s", mediaParts(req), lastUserText(req))
+	if mediaParts(req) != 0 || !strings.Contains(lastUserTextNoIDs(req), "and this?\n\n<photo/>") {
+		t.Fatalf("undescribed media under as_text: %d media parts:\n%s", mediaParts(req), lastUserTextNoIDs(req))
 	}
 	var skipped map[string]any
 	for _, r := range h.host.records {
@@ -302,11 +303,11 @@ func TestAsTextQuoteDoesNotWait(t *testing.T) {
 		t.Fatalf("waited on quoted media %v", d.asked)
 	}
 	first, second := h.llm["otogi"].requests[0], h.llm["otogi"].requests[1]
-	if mediaParts(first) != 0 || !strings.Contains(lastUserText(first), `from="Bob"><photo/></quote>otogi, what is this?`) {
-		t.Fatalf("an undescribed quoted picture: %d media parts:\n%q", mediaParts(first), lastUserText(first))
+	if mediaParts(first) != 0 || !strings.Contains(lastUserTextNoIDs(first), `from="Bob"><photo/></quote>otogi, what is this?`) {
+		t.Fatalf("an undescribed quoted picture: %d media parts:\n%q", mediaParts(first), lastUserTextNoIDs(first))
 	}
-	if !strings.Contains(lastUserText(second), `from="Bob"><photo kind="sticker">a cat eating watermelon, content</photo></quote>`) {
-		t.Fatalf("a described quoted picture:\n%s", lastUserText(second))
+	if !strings.Contains(lastUserTextNoIDs(second), `from="Bob"><photo kind="sticker">a cat eating watermelon, content</photo></quote>`) {
+		t.Fatalf("a described quoted picture:\n%s", lastUserTextNoIDs(second))
 	}
 	var skipped map[string]any
 	for _, r := range h.host.records {
@@ -339,11 +340,11 @@ func TestAsTextRepliedToInTheChatDoesNotWait(t *testing.T) {
 		t.Fatalf("waited on the replied-to media %v", d.asked)
 	}
 	first, second := h.llm["otogi"].requests[0], h.llm["otogi"].requests[1]
-	if want := `<msg id="1" time="` + at(1) + `" from="Bob"><photo/></msg>`; mediaParts(first) != 0 || !strings.Contains(lastUserText(first), want) || strings.Contains(lastUserText(first), "<quote") {
-		t.Fatalf("an undescribed picture replied to: %d media parts, want %q and no quote:\n%s", mediaParts(first), want, lastUserText(first))
+	if want := `<msg id="1" time="` + at(1) + `" from="Bob"><photo/></msg>`; mediaParts(first) != 0 || !strings.Contains(lastUserTextNoIDs(first), want) || strings.Contains(lastUserTextNoIDs(first), "<quote") {
+		t.Fatalf("an undescribed picture replied to: %d media parts, want %q and no quote:\n%s", mediaParts(first), want, lastUserTextNoIDs(first))
 	}
-	if want := `<msg id="2" time="` + at(2) + `" from="Bob"><photo kind="sticker">a cat eating watermelon, content</photo></msg>`; mediaParts(second) != 0 || !strings.Contains(lastUserText(second), want) {
-		t.Fatalf("a described picture replied to: %d media parts, want %q:\n%s", mediaParts(second), want, lastUserText(second))
+	if want := `<msg id="2" time="` + at(2) + `" from="Bob"><photo kind="sticker">a cat eating watermelon, content</photo></msg>`; mediaParts(second) != 0 || !strings.Contains(lastUserTextNoIDs(second), want) {
+		t.Fatalf("a described picture replied to: %d media parts, want %q:\n%s", mediaParts(second), want, lastUserTextNoIDs(second))
 	}
 }
 
@@ -361,7 +362,7 @@ func TestOneWaitPerMessage(t *testing.T) {
 	if took < wait || took > 2*wait {
 		t.Fatalf("three pieces of media waited %v, want about %v in all", took, wait)
 	}
-	if text := x.body.PlainText(); strings.Count(text, "<photo/>") != 3 {
+	if text := x.body.PlainText(); strings.Count(noIDs(text), "<photo/>") != 3 {
 		t.Fatalf("content %q", text)
 	}
 }
@@ -373,7 +374,7 @@ func TestKeptDescriptionPastTheDeadline(t *testing.T) {
 	h := newHarnessWith(t, map[string]any{mediasvc.Service: d}, mediaProfile(true))
 	e := h.message("Alice", "", withParts("otogi, look", photo("cat"), photo("dog")))
 	x, _ := h.m.userContent(context.Background(), e, invocation{h: h}, h.m.byName["otogi"], true, time.Now().Add(-time.Second))
-	text := x.body.PlainText()
+	text := noIDs(x.body.PlainText())
 	if !strings.Contains(text, `<photo kind="sticker">a cat eating watermelon, content</photo>`) || !strings.Contains(text, "<photo/>") {
 		t.Fatalf("content %q, want the kept description and the other picture by its kind", text)
 	}
@@ -412,7 +413,6 @@ func TestDescriptionText(t *testing.T) {
 		md    otogi.Media
 		d     mediasvc.Description
 		limit int
-		ids   bool
 		want  string
 	}{
 		{d: cat, limit: 300, want: "[sticker: a cat eating watermelon, content]"},
@@ -424,15 +424,8 @@ func TestDescriptionText(t *testing.T) {
 		// A kept sticker reads as its number, whatever its kind.
 		{d: mediasvc.Description{Kind: mediasvc.KindMeme, Summary: "Eku喵喵叫", Sticker: 3}, limit: 300, want: "[sticker 3: Eku喵喵叫]"},
 		{d: mediasvc.Description{Kind: mediasvc.KindScreenshot, Summary: "s", Text: "哈哈", Sticker: 3}, limit: 300, want: `[sticker 3: s Text: "哈哈"]`},
-		// With ids, other media shows its ID after its kind; a kept sticker
-		// still its number, and an ID only where there is one.
-		{d: mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a tank", ID: "00a0a6"}, want: "[photo: a tank]"},
-		{d: mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a tank", ID: "00a0a6"}, ids: true, want: "[photo #00a0a6: a tank]"},
-		{md: otogi.Media{Duration: 12 * time.Second}, d: mediasvc.Description{Kind: mediasvc.KindVideo, Summary: "a song", ID: "9f03c1"}, ids: true, want: "[video 0:12 #9f03c1: a song]"},
-		{d: mediasvc.Description{Kind: mediasvc.KindMeme, Summary: "Eku喵喵叫", Sticker: 3}, ids: true, want: "[sticker 3: Eku喵喵叫]"},
-		{d: mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a tank"}, ids: true, want: "[photo: a tank]"},
 	} {
-		if got := descriptionText(c.md, c.d, c.limit, c.ids); got != c.want {
+		if got := descriptionText(c.md, c.d, c.limit); got != c.want {
 			t.Errorf("descriptionText = %q, want %q", got, c.want)
 		}
 	}
@@ -494,7 +487,7 @@ func TestDescribedTextInTheRecentChat(t *testing.T) {
 		h.mustHandle(h.message("Bob", "", withParts("", photo("shot"))))
 		h.mustHandle(h.message("Alice", "otogi what did it say"))
 		want := `<photo kind="screenshot">a long post<text>` + strings.Repeat("字", c.kept) + `…</text></photo>`
-		if got := lastUserText(h.llm["otogi"].requests[0]); !strings.Contains(got, want) || strings.Contains(got, strings.Repeat("字", c.kept+1)) {
+		if got := lastUserTextNoIDs(h.llm["otogi"].requests[0]); !strings.Contains(got, want) || strings.Contains(got, strings.Repeat("字", c.kept+1)) {
 			t.Errorf("described_text %d: the recent chat reads %d characters of it, want %d", c.set, strings.Count(got, "字"), c.kept)
 		}
 	}
@@ -519,7 +512,7 @@ func TestVoiceTranscript(t *testing.T) {
 		h.mustHandle(h.message("Bob", "", withParts("", voice("v2", ""))))
 		h.mustHandle(h.message("Alice", "", withParts("otogi", voice("v3", "这是什么意思"))))
 		req := h.llm["otogi"].requests[0]
-		text := lastUserText(req)
+		text := lastUserTextNoIDs(req)
 		for _, want := range []string{`from="Bob"><voice><said>今天去打 V…</said></voice>`, `from="Bob"><voice/>`, "otogi\n\n<voice><said>这是什么意思</said></voice>"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("as_text %v: request lacks %q:\n%s", asText, want, text)
@@ -564,6 +557,16 @@ func TestJudgmentSeesTranscripts(t *testing.T) {
 
 // shape is the request's last turn as the model reads it: its text, with each
 // media part as {bytes}, so where a picture sits among the words shows.
+// noIDs is text with the id attributes of its media left out, for tests of
+// what the media read as, not how they are named.
+func noIDs(text string) string { return mediaIDAttr.ReplaceAllString(text, "") }
+
+var mediaIDAttr = regexp.MustCompile(` id="[0-9a-f]{6}"`)
+
+func lastUserTextNoIDs(req llm.Request) string { return noIDs(lastUserText(req)) }
+
+func shapeNoIDs(req llm.Request) string { return noIDs(shape(req)) }
+
 func shape(req llm.Request) string {
 	var b strings.Builder
 	for _, p := range req.Turns[len(req.Turns)-1].Content.Parts {
@@ -582,10 +585,11 @@ func shape(req llm.Request) string {
 // follows its element once, as itself. A kept sticker keeps its number.
 func TestRepliedToDescribedPicture(t *testing.T) {
 	d := newDescriber()
-	d.kept["cat"] = mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a cat", ID: "bbbbbb"}
-	d.kept["eku"] = mediasvc.Description{Kind: mediasvc.KindMeme, Summary: "Eku喵喵叫", Sticker: 3, ID: "aaaaaa"}
+	d.kept["cat"] = mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a cat"}
+	d.kept["eku"] = mediasvc.Description{Kind: mediasvc.KindMeme, Summary: "Eku喵喵叫", Sticker: 3}
 	tail := "\n" + `<msg id="2" time="` + at(2) + `" from="Bob">so</msg>` + "\n</chat>\n<answer>\n" +
 		`<msg id="3" time="` + at(3) + `" from="Alice" reply_to="1">otogi, what is this?</msg>` + "\n</answer>"
+	id := mediaIDOf("m1", 0)
 	line := func(body string) string {
 		return "<chat>\n" + `<msg id="1" time="` + at(1) + `" from="Bob">` + body + "</msg>" + tail
 	}
@@ -595,10 +599,10 @@ func TestRepliedToDescribedPicture(t *testing.T) {
 		pic     string
 		want    string
 	}{
-		{"examine", seeing(examiner("otogi")), "cat", line(`<photo id="bbbbbb">a cat</photo>{bytes of cat}`)},
-		{"resend", seeing(resenderProfile("otogi")), "cat", line(`<photo id="bbbbbb">a cat</photo>{bytes of cat}`)},
-		{"no tools", mediaProfile(false), "cat", line(`<photo>a cat</photo>{bytes of cat}`)},
-		{"kept sticker", seeing(examiner("otogi")), "eku", line(`<sticker number="3">Eku喵喵叫</sticker>{bytes of eku}`)},
+		{"examine", seeing(examiner("otogi")), "cat", line(`<photo id="` + id + `">a cat</photo>{bytes of cat}`)},
+		{"resend", seeing(resenderProfile("otogi")), "cat", line(`<photo id="` + id + `">a cat</photo>{bytes of cat}`)},
+		{"no tools", mediaProfile(false), "cat", line(`<photo id="` + id + `">a cat</photo>{bytes of cat}`)},
+		{"kept sticker", seeing(examiner("otogi")), "eku", line(`<sticker number="3" id="` + id + `">Eku喵喵叫</sticker>{bytes of eku}`)},
 	} {
 		h := newHarnessWith(t, map[string]any{mediasvc.Service: d, mediasvc.StickersService: newStickerBox()}, c.profile)
 		h.mustHandle(h.message("Bob", "", withParts("", photo(c.pic))))
@@ -626,13 +630,13 @@ func TestRepliedToPictureNotGiven(t *testing.T) {
 		{"too large", big, nil, "too large to show"},
 	} {
 		d := newDescriber()
-		d.kept["cat"] = mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a cat", ID: "bbbbbb"}
+		d.kept["cat"] = mediasvc.Description{Kind: mediasvc.KindPhoto, Summary: "a cat"}
 		h := newHarnessWith(t, map[string]any{mediasvc.Service: d, mediasvc.StickersService: newStickerBox()}, seeing(examiner("otogi")))
 		h.fetchErr = c.fetchErr
 		h.mustHandle(h.message("Bob", "", withParts("", c.pic)))
 		h.mustHandle(h.message("Alice", "otogi, what is this?", replyingTo("m1")))
 		req := h.llm["otogi"].requests[0]
-		want := "<chat>\n" + `<msg id="1" time="` + at(1) + `" from="Bob"><photo id="bbbbbb" note="` + c.note + `">a cat</photo></msg>` + "\n</chat>\n<answer>\n" +
+		want := "<chat>\n" + `<msg id="1" time="` + at(1) + `" from="Bob"><photo id="` + mediaIDOf("m1", 0) + `" note="` + c.note + `">a cat</photo></msg>` + "\n</chat>\n<answer>\n" +
 			`<msg id="2" time="` + at(2) + `" from="Alice" reply_to="1">otogi, what is this?</msg>` + "\n</answer>"
 		if got := shape(req); got != want || mediaParts(req) != 0 {
 			t.Errorf("%s: %d media parts; request:\n%s\nwant:\n%s", c.name, mediaParts(req), got, want)
@@ -643,4 +647,81 @@ func TestRepliedToPictureNotGiven(t *testing.T) {
 func seeing(p ProfileConfig) ProfileConfig {
 	p.Media.AsText = false
 	return p
+}
+
+func TestMediaIDOf(t *testing.T) {
+	t.Parallel()
+	id := mediaIDOf("m1", 0)
+	if !regexp.MustCompile(`^[0-9a-f]{6}$`).MatchString(id) {
+		t.Fatalf("id %q is not six hex digits", id)
+	}
+	if mediaIDOf("m1", 0) != id {
+		t.Errorf("the same message and place gave two IDs")
+	}
+	if mediaIDOf("m1", 1) == id || mediaIDOf("m2", 0) == id {
+		t.Errorf("another place or message gave the same ID %q", id)
+	}
+}
+
+// The IDs a reply is shown for a message's media, wherever it shows the
+// message, are the ones find takes back to the media, with no media module
+// describing anything.
+func TestMediaIDsMatchFind(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		asText bool
+		// quote shows the message as the quote of the one answered, with a
+		// recent chat too short to hold it; chat as a line of the recent chat.
+		quote, chat bool
+	}{
+		{name: "answered inline"},
+		{name: "answered as text", asText: true},
+		{name: "quoted inline", quote: true},
+		{name: "quoted as text", asText: true, quote: true},
+		{name: "recent chat", chat: true},
+	} {
+		p := mediaProfile(c.asText)
+		p.Context = ptr(1)
+		h := newHarnessWith(t, map[string]any{mediasvc.Service: &describer{kept: map[string]mediasvc.Description{}, err: mediasvc.ErrNotAllowed}}, p)
+		text := "otogi look"
+		if c.quote || c.chat {
+			text = "look"
+		}
+		first := h.message("Alice", text, withParts(text, photo("a"), photo("b")))
+		asked := first
+		if c.quote || c.chat {
+			h.mustHandle(first)
+			if c.quote {
+				h.mustHandle(h.message("Bob", "so"))
+			}
+			asked = h.message("Bob", "otogi which?", replyingTo(string(first.SourceID)))
+		}
+		h.mustHandle(asked)
+		turn := lastUserText(h.llm["otogi"].requests[len(h.llm["otogi"].requests)-1])
+		look := &looker{m: h.m, a: ask{p: h.m.byName["otogi"], msgs: []otogi.Event{asked}}, inv: invocation{h: h}, until: asked.OccurredAt}
+		for i, want := range []string{"a", "b"} {
+			id := mediaIDOf(string(first.SourceID), i)
+			if !strings.Contains(turn, `<photo id="`+id+`"`) {
+				t.Errorf("%s: no photo %s in\n%s", c.name, id, turn)
+			}
+			md, ok, err := look.find(context.Background(), id)
+			if err != nil || !ok || string(md.Source.Locator.Data) != want {
+				t.Errorf("%s: find(%s) = %q, %v, %v, want %q", c.name, id, md.Source.Locator.Data, ok, err, want)
+			}
+		}
+	}
+}
+
+// A kept sticker shows its number and its ID.
+func TestKeptStickerElementHasIDAndNumber(t *testing.T) {
+	d := newDescriber()
+	d.kept["eku"] = mediasvc.Description{Kind: mediasvc.KindMeme, Summary: "Eku喵喵叫", Sticker: 3}
+	h := newHarnessWith(t, map[string]any{mediasvc.Service: d}, mediaProfile(false))
+	bob := h.message("Bob", "", withParts("", photo("eku")))
+	h.mustHandle(bob)
+	h.mustHandle(h.message("Alice", "otogi, what is that?"))
+	want := `<sticker number="3" id="` + mediaIDOf(string(bob.SourceID), 0) + `">Eku喵喵叫</sticker>`
+	if text := lastUserText(h.llm["otogi"].requests[0]); !strings.Contains(text, want) {
+		t.Fatalf("no %s in\n%s", want, text)
+	}
 }
