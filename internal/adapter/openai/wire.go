@@ -105,22 +105,17 @@ func (p *Provider) messages(req llm.Request) ([]json.RawMessage, []replacedPart,
 					break
 				}
 			}
-			// Tool messages take text only, so media follows them as user
-			// messages, after every tool message of the turn.
-			for _, r := range t.Results {
-				if err != nil || len(r.Media) == 0 {
-					continue
-				}
-				var msg map[string]any
-				var gone []replacedPart
-				msg, gone, err = resultMediaMessage(r)
-				for _, g := range gone {
-					g.Turn = i
-					replaced = append(replaced, g)
-				}
-				if err == nil {
-					err = add(msg)
-				}
+			// Tool messages take text only, so the round's media follows
+			// them as one user message.
+			var msg map[string]any
+			var gone []replacedPart
+			msg, gone, err = roundMediaMessage(t.Results)
+			for _, g := range gone {
+				g.Turn = i
+				replaced = append(replaced, g)
+			}
+			if err == nil && msg != nil {
+				err = add(msg)
 			}
 		default:
 			var msg map[string]any
@@ -175,16 +170,7 @@ func turnMessage(t llm.Turn) (map[string]any, []replacedPart, error) {
 			return nil, nil, fmt.Errorf("%s part %q: %w", part.Kind, part.ID, otogi.ErrUnsupported)
 		}
 	}
-	msg := map[string]any{"role": role}
-	if images {
-		msg["content"] = parts
-	} else {
-		texts := make([]string, 0, len(parts))
-		for _, part := range parts {
-			texts = append(texts, part["text"].(string))
-		}
-		msg["content"] = strings.Join(texts, "\n\n")
-	}
+	msg := map[string]any{"role": role, "content": content(parts, images)}
 	if len(t.Calls) > 0 {
 		calls := make([]map[string]any, 0, len(t.Calls))
 		for _, c := range t.Calls {
@@ -199,23 +185,50 @@ func turnMessage(t llm.Turn) (map[string]any, []replacedPart, error) {
 	return msg, replaced, nil
 }
 
-// resultMediaMessage is the user message that carries the media a function
-// shows the model, which a tool message cannot. It exists only on the wire.
-func resultMediaMessage(r llm.Result) (map[string]any, []replacedPart, error) {
-	parts := []map[string]any{{"type": "text", "text": "Media from " + r.Name + " (call " + r.CallID + "):"}}
-	var replaced []replacedPart
-	for i, m := range r.Media {
-		if m.Source.Kind != otogi.MediaSourceInline {
-			return nil, nil, fmt.Errorf("result of %s: media %d is not inline (see llm.Inline): %w", r.Name, i, otogi.ErrInvalid)
-		}
-		block, gone := mediaBlock(m, true)
-		if gone != nil {
-			gone.Call, gone.Index = r.CallID, i
-			replaced = append(replaced, *gone)
-		}
-		parts = append(parts, block)
+// content is the content of a message made of parts: the parts themselves
+// when an image is among them, else their texts as one string.
+func content(parts []map[string]any, images bool) any {
+	if images {
+		return parts
 	}
-	return map[string]any{"role": "user", "content": parts}, replaced, nil
+	texts := make([]string, 0, len(parts))
+	for _, part := range parts {
+		texts = append(texts, part["text"].(string))
+	}
+	return strings.Join(texts, "\n\n")
+}
+
+// roundMediaMessage is the one user message that carries the media the
+// functions of a round show the model, which a tool message cannot, each
+// result's media after a line naming it. It exists only on the wire, and is
+// nil when no result has media.
+func roundMediaMessage(results []llm.Result) (map[string]any, []replacedPart, error) {
+	var parts []map[string]any
+	var replaced []replacedPart
+	images := false
+	for _, r := range results {
+		if len(r.Media) == 0 {
+			continue
+		}
+		parts = append(parts, map[string]any{"type": "text", "text": "Media from " + r.Name + " (call " + r.CallID + "):"})
+		for i, m := range r.Media {
+			if m.Source.Kind != otogi.MediaSourceInline {
+				return nil, nil, fmt.Errorf("result of %s: media %d is not inline (see llm.Inline): %w", r.Name, i, otogi.ErrInvalid)
+			}
+			block, gone := mediaBlock(m, true)
+			if gone != nil {
+				gone.Call, gone.Index = r.CallID, i
+				replaced = append(replaced, *gone)
+			} else {
+				images = true
+			}
+			parts = append(parts, block)
+		}
+	}
+	if parts == nil {
+		return nil, nil, nil
+	}
+	return map[string]any{"role": "user", "content": content(parts, images)}, replaced, nil
 }
 
 // mediaBlock is an inline media as a content block: an image_url for an image
