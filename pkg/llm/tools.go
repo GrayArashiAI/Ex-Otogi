@@ -70,6 +70,17 @@ type Result struct {
 	Output json.RawMessage `json:"output,omitempty"`
 	// Error says why the call failed.
 	Error string `json:"error,omitempty"`
+	// Media is what the function shows the model with its output, inline as
+	// Turn.Content's media must be. A provider gives media its model cannot
+	// take as a text mark, listed in Response.Withheld.
+	Media []otogi.Media `json:"media,omitempty"`
+}
+
+// Shown is what a tool returns to show the model media: Run encodes Output as
+// the result's JSON and puts Media in Result.Media.
+type Shown struct {
+	Output any
+	Media  []otogi.Media
 }
 
 // Tool is a function a model may call, implemented by a module. Modules
@@ -264,6 +275,9 @@ func runCall(ctx context.Context, tool Tool, c Call, event otogi.Event) (result 
 	if err != nil {
 		result.Error = err.Error()
 		return result, ""
+	}
+	if shown, ok := out.(Shown); ok {
+		out, result.Media = shown.Output, shown.Media
 	}
 	data, err := json.Marshal(out)
 	if err != nil {

@@ -280,3 +280,42 @@ func TestJoinMergesAdjacentText(t *testing.T) {
 		t.Fatal("Join changed its input")
 	}
 }
+
+func TestRunShowsMedia(t *testing.T) {
+	t.Parallel()
+	png := otogi.Media{
+		Role: otogi.MediaImage, MediaType: "image/png",
+		Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: []byte("png")},
+	}
+	look := toolFunc(func(json.RawMessage) (any, error) {
+		return Shown{Output: map[string]string{"id": "abc"}, Media: []otogi.Media{png}}, nil
+	})
+	p := &script{responses: []Response{
+		say("", Call{ID: "c1", Name: "add", Args: json.RawMessage(`{}`)}),
+		say("Seen."),
+	}}
+	if _, err := Run(context.Background(), p, Request{}, map[string]Tool{"add": look}, otogi.Event{}, Limits{Rounds: 4}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	turns := p.requests[1].Turns
+	got := turns[len(turns)-1].Results[0]
+	if string(got.Output) != `{"id":"abc"}` || len(got.Media) != 1 || got.Media[0].MediaType != "image/png" || string(got.Media[0].Source.Inline) != "png" {
+		t.Errorf("result %+v", got)
+	}
+}
+
+func TestRunPlainResultHasNoMedia(t *testing.T) {
+	t.Parallel()
+	p := &script{responses: []Response{
+		say("", Call{ID: "c1", Name: "add", Args: json.RawMessage(`{"a":1,"b":2}`)}),
+		say("3."),
+	}}
+	if _, err := Run(context.Background(), p, Request{}, map[string]Tool{"add": add}, otogi.Event{}, Limits{Rounds: 4}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	turns := p.requests[1].Turns
+	got := turns[len(turns)-1].Results[0]
+	if string(got.Output) != `{"sum":3}` || got.Media != nil {
+		t.Errorf("result %+v", got)
+	}
+}

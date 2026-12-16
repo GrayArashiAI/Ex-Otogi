@@ -139,7 +139,8 @@ type Turn struct {
 	// their annotations, media parts, and file parts are sent; a media or
 	// file type the provider's model cannot take becomes a short text mark,
 	// listed in the call's record and in Response.Withheld, and does not
-	// fail the call. Media and files must be inline (see Inline). Other part
+	// fail the call; Result.Media is the same, and its WithheldPart sets Call
+	// and Index. Media and files must be inline (see Inline). Other part
 	// kinds are an otogi.ErrUnsupported error: the caller decides how to
 	// describe a location, a poll, and so on. Who said what in a group is
 	// content too: write it into the text.
@@ -206,8 +207,12 @@ type Response struct {
 
 // WithheldPart is a media or file part a provider did not give the model.
 type WithheldPart struct {
-	// Part is the part's ID.
-	Part otogi.PartID `json:"part"`
+	// Part is the part's ID; empty for a function result's media.
+	Part otogi.PartID `json:"part,omitempty"`
+	// Call is the ID of the call whose result's media this is.
+	Call string `json:"call,omitempty"`
+	// Index is the media's place in that Result.Media.
+	Index int `json:"index,omitempty"`
 	// MediaType is its MIME type.
 	MediaType string `json:"media_type"`
 	// Bytes is its size.
