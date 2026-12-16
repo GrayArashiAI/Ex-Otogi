@@ -518,11 +518,11 @@ function SettingsEditor({
   );
   if (grouped) {
     return (
-      <>
+      <div>
         {header}
         {editor}
         {dialogs}
-      </>
+      </div>
     );
   }
   return (

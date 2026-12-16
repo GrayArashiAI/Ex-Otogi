@@ -56,6 +56,9 @@ export type Settings = {
 
 export const SettingsContext = createContext<Settings | null>(null);
 
+/** InGroups is whether a field is inside a level shown as group cards. */
+const InGroups = createContext(false);
+
 function useSettings(): Settings {
   return useContext(SettingsContext) as Settings;
 }
@@ -146,11 +149,13 @@ export function SchemaFields({ schema, path, locked }: { schema: JSONSchema; pat
   const groups = groupsOf(root, s);
   if (groups.length < 2) return <FieldList schema={s} path={path} locked={locked} />;
   return (
-    <div className={cn("flex flex-col gap-4", path && "py-3.5")}>
-      {groups.map((g) => (
-        <GroupCard key={g.title} group={g} schema={s} path={path} locked={locked} />
-      ))}
-    </div>
+    <InGroups value>
+      <div className={cn("flex flex-col gap-4", path && "py-3.5")}>
+        {groups.map((g) => (
+          <GroupCard key={g.title} group={g} schema={s} path={path} locked={locked} />
+        ))}
+      </div>
+    </InGroups>
   );
 }
 
@@ -344,9 +349,10 @@ function SchemaField({ schema, name, title, required, locked }: FieldProps & { l
     .map((p) => p.message)
     .join("; ");
   const beside = useBeside(form, name, s);
+  const inGroups = useContext(InGroups);
   if (kind === "object") {
-    // A block of one value shows it beside the block's switch.
-    const sole = required ? undefined : soleScalar(root, s);
+    // In group cards, a block of one value shows it beside the block's switch.
+    const sole = required || !inGroups ? undefined : soleScalar(root, s);
     const soleName = sole && `${name}.${sole.key}`;
     const soleError = problems.find((p) => p.path === soleName)?.message;
     return (
