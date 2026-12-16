@@ -704,3 +704,64 @@ func TestToolResultWithoutMediaAddsNothing(t *testing.T) {
 		t.Fatalf("messages = %v", messages)
 	}
 }
+
+// Two functions of one round that show media share one user message, each
+// result's media after a line naming it, in call order.
+func TestToolRoundMediaIsOneUserMessage(t *testing.T) {
+	p, srv, _ := setup(t, fixture(t, "text"))
+	jpeg, png := []byte{0xff, 0xd8, 0xff, 0xe0}, []byte{0x89, 'P', 'N', 'G'}
+	inline := func(mime string, data []byte) otogi.Media {
+		return otogi.Media{MediaType: mime, Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: data}}
+	}
+	model := llm.Turn{Role: llm.RoleModel, Calls: []llm.Call{{ID: "c1", Name: "look"}, {ID: "c2", Name: "peek"}}}
+	result := llm.Turn{Role: llm.RoleTool, Results: []llm.Result{
+		{CallID: "c1", Name: "look", Output: json.RawMessage(`1`), Media: []otogi.Media{inline("image/jpeg", jpeg)}},
+		{CallID: "c2", Name: "peek", Output: json.RawMessage(`2`), Media: []otogi.Media{inline("image/png", png), inline("video/mp4", []byte("vid!"))}},
+	}}
+	req := llm.Request{Model: "deepseek-flash", Turns: []llm.Turn{userText("look"), model, result}}
+	resp, err := p.Generate(context.Background(), req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, _ := srv.requests()[0]["messages"].([]any)
+	if len(messages) != 5 {
+		t.Fatalf("messages = %v", messages)
+	}
+	image := func(mime string, data []byte) map[string]any {
+		return map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)}}
+	}
+	want := map[string]any{"role": "user", "content": []any{
+		map[string]any{"type": "text", "text": "Media from look (call c1):"},
+		image("image/jpeg", jpeg),
+		map[string]any{"type": "text", "text": "Media from peek (call c2):"},
+		image("image/png", png),
+		map[string]any{"type": "text", "text": "[video: not shown, this model takes text and images only]"},
+	}}
+	if !reflect.DeepEqual(messages[4], want) {
+		t.Fatalf("user = %v", messages[4])
+	}
+	if wantW := []llm.WithheldPart{{Call: "c2", Index: 1, MediaType: "video/mp4", Bytes: 4}}; !reflect.DeepEqual(resp.Withheld, wantW) {
+		t.Fatalf("withheld = %+v, want %+v", resp.Withheld, wantW)
+	}
+}
+
+// A round whose media is all non-image goes as a plain string, as any other
+// message without images does.
+func TestToolRoundMediaWithoutImagesIsAString(t *testing.T) {
+	p, srv, _ := setup(t, fixture(t, "text"))
+	model := llm.Turn{Role: llm.RoleModel, Calls: []llm.Call{{ID: "c1", Name: "look"}}}
+	result := llm.Turn{Role: llm.RoleTool, Results: []llm.Result{
+		{CallID: "c1", Name: "look", Output: json.RawMessage(`1`), Media: []otogi.Media{{MediaType: "video/mp4", Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: []byte("vid!")}}}},
+	}}
+	if _, err := p.Generate(context.Background(), llm.Request{Model: "deepseek-flash", Turns: []llm.Turn{userText("look"), model, result}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	messages, _ := srv.requests()[0]["messages"].([]any)
+	if len(messages) != 4 {
+		t.Fatalf("messages = %v", messages)
+	}
+	want := map[string]any{"role": "user", "content": "Media from look (call c1):\n\n[video: not shown, this model takes text and images only]"}
+	if !reflect.DeepEqual(messages[3], want) {
+		t.Fatalf("user = %v", messages[3])
+	}
+}

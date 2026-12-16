@@ -183,9 +183,9 @@ func TestExamineFailures(t *testing.T) {
 	}{
 		{"not an ID", "photo", nil, `"photo": want the id in the media's element, as "2ce7ad", or "sticker 3"`},
 		{"not shown", "#ffffff", nil, "no media #ffffff in this chat's recent messages"},
-		{"not fetched", "#" + tankID, func(h *harness, _ *describer) { h.fetchErr = errors.New("404") }, "its original can no longer be fetched; answer from its description"},
-		{"unavailable", "#" + tankID, func(_ *harness, d *describer) { d.examineErr = otogi.ErrUnavailable }, "the media model is unavailable now; answer from its description"},
-		{"too long", "#" + tankID, func(_ *harness, d *describer) { d.examineErr = context.DeadlineExceeded }, "looking took too long; answer from its description"},
+		{"not fetched", "#" + tankID, func(h *harness, _ *describer) { h.fetchErr = errors.New("404") }, "its original can no longer be fetched; answer from how the chat shows it"},
+		{"unavailable", "#" + tankID, func(_ *harness, d *describer) { d.examineErr = otogi.ErrUnavailable }, "the media model is unavailable now; answer from how the chat shows it"},
+		{"too long", "#" + tankID, func(_ *harness, d *describer) { d.examineErr = context.DeadlineExceeded }, "looking took too long; answer from how the chat shows it"},
 	} {
 		h, media := newExamineHarness(t, examiner("otogi"))
 		if c.setup != nil {
@@ -301,9 +301,9 @@ func TestExamineOwnModelFailures(t *testing.T) {
 		// Nothing is downloaded then: fetching would only hide the failure.
 		{"another error", func(h *harness, d *describer) {
 			d.originalErr, h.fetchErr = errors.New("disk failed"), errors.New("must not be fetched")
-		}, nil, "disk failed; answer from its description"},
-		{"not fetched", func(h *harness, _ *describer) { h.fetchErr = errors.New("404") }, nil, "its original can no longer be fetched; answer from its description"},
-		{"too large", nil, large, "it is over 20 MB, too large to look at; answer from its description"},
+		}, nil, "disk failed; answer from how the chat shows it"},
+		{"not fetched", func(h *harness, _ *describer) { h.fetchErr = errors.New("404") }, nil, "its original can no longer be fetched; answer from how the chat shows it"},
+		{"too large", nil, large, "it is over 20 MB, too large to look at; answer from how the chat shows it"},
 		{"transcribed", nil, voice, `{"id":"` + tankID + `","said":"a tank is coming"}`},
 	} {
 		media := newDescriber()
@@ -339,7 +339,7 @@ func TestExamineOwnModelTooLarge(t *testing.T) {
 		h := newHarnessConfig(t, map[string]any{mediasvc.Service: media, mediasvc.StickersService: newStickerBox()}, Config{MaxMediaMB: 1, Profiles: []ProfileConfig{ownModel("otogi")}})
 		c.setup(h, media)
 		res := asksAboutTank(h, tankID)
-		if want := "it is over 1 MB, too large to look at; answer from its description"; len(res) != 1 || res[0].Error != want {
+		if want := "it is over 1 MB, too large to look at; answer from how the chat shows it"; len(res) != 1 || res[0].Error != want {
 			t.Fatalf("%s: results %+v, want error %q", c.name, res, want)
 		}
 	}
@@ -348,7 +348,7 @@ func TestExamineOwnModelTooLarge(t *testing.T) {
 // A kept sticker is looked at from its picture, by the path its agent is on.
 func TestExamineStickerNumber(t *testing.T) {
 	h, _ := newExamineHarness(t, ownModel("otogi"))
-	h.llm["otogi"].responses = []llm.Response{examining("sticker 3", ""), examining("sticker 99", ""), answer("A shiba.")}
+	h.llm["otogi"].responses = []llm.Response{examining("sticker 3", "what breed?"), examining("sticker 99", "what breed?"), answer("A shiba.")}
 	h.mustHandle(h.message("Bob", "otogi what dog is on sticker 3?"))
 	res := toolResults(h.llm["otogi"].requests[2])
 	if len(res) != 1 || res[0].Error != "there is no sticker 99" {
@@ -393,5 +393,26 @@ func TestRecordCallMedia(t *testing.T) {
 	sum := sha256.Sum256([]byte("bytes of tank"))
 	if want := `[{"bytes":13,"media_type":"","sha256":"` + hex.EncodeToString(sum[:]) + `"}]`; string(got) != want {
 		t.Fatalf("media %s, want %s", got, want)
+	}
+}
+
+// The own-model path needs the question too, and says what it wants.
+func TestExamineOwnModelWantsQuestion(t *testing.T) {
+	h, _ := newExamineHarness(t, ownModel("otogi"))
+	h.llm["otogi"].responses = []llm.Response{examining(tankID, ""), answer("No.")}
+	h.mustHandle(h.message("Alice", "", withParts("", photo("tank"))))
+	h.mustHandle(h.message("Bob", "otogi what tank is that?"))
+	reqs := h.llm["otogi"].requests
+	if res := toolResults(reqs[len(reqs)-1]); len(res) != 1 || res[0].Error != "the question is empty" || len(res[0].Media) != 0 {
+		t.Fatalf("results %+v", res)
+	}
+
+	h, _ = newExamineHarness(t, ownModel("otogi"))
+	bad := llm.Response{Turn: llm.Turn{Role: llm.RoleModel, Calls: []llm.Call{{ID: "x", Name: examineTool, Args: json.RawMessage(`[1]`)}}}, Finish: llm.FinishToolCalls}
+	h.llm["otogi"].responses = []llm.Response{bad, answer("No.")}
+	h.mustHandle(h.message("Bob", "otogi look"))
+	reqs = h.llm["otogi"].requests
+	if res := toolResults(reqs[len(reqs)-1]); len(res) != 1 || !strings.Contains(res[0].Error, `want {"id": ..., "question": ...}`) {
+		t.Fatalf("results %+v", res)
 	}
 }
