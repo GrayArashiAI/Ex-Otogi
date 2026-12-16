@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -184,6 +185,7 @@ func TestExamineFailures(t *testing.T) {
 		{"not shown", "#ffffff", nil, "no media #ffffff in this chat's recent messages"},
 		{"not fetched", "#" + tankID, func(h *harness, _ *describer) { h.fetchErr = errors.New("404") }, "its original can no longer be fetched; answer from its description"},
 		{"unavailable", "#" + tankID, func(_ *harness, d *describer) { d.examineErr = otogi.ErrUnavailable }, "the media model is unavailable now; answer from its description"},
+		{"too long", "#" + tankID, func(_ *harness, d *describer) { d.examineErr = context.DeadlineExceeded }, "looking took too long; answer from its description"},
 	} {
 		h, media := newExamineHarness(t, examiner("otogi"))
 		if c.setup != nil {
@@ -299,7 +301,7 @@ func TestExamineOwnModelFailures(t *testing.T) {
 		// Nothing is downloaded then: fetching would only hide the failure.
 		{"another error", func(h *harness, d *describer) {
 			d.originalErr, h.fetchErr = errors.New("disk failed"), errors.New("must not be fetched")
-		}, nil, "disk failed"},
+		}, nil, "disk failed; answer from its description"},
 		{"not fetched", func(h *harness, _ *describer) { h.fetchErr = errors.New("404") }, nil, "its original can no longer be fetched; answer from its description"},
 		{"too large", nil, large, "it is over 20 MB, too large to look at; answer from its description"},
 		{"transcribed", nil, voice, `{"id":"` + tankID + `","said":"a tank is coming"}`},
@@ -316,6 +318,29 @@ func TestExamineOwnModelFailures(t *testing.T) {
 		}
 		if got := res[0].Error + string(res[0].Output); got != c.want {
 			t.Fatalf("%s: result %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Media over the limit is called too large however its size becomes known:
+// by its fetched bytes when the platform gave no size, or by the original the
+// module keeps.
+func TestExamineOwnModelTooLarge(t *testing.T) {
+	big := make([]byte, 2<<20)
+	for _, c := range []struct {
+		name  string
+		setup func(*harness, *describer)
+	}{
+		{"fetched", func(h *harness, _ *describer) { h.fetchData = big }},
+		{"kept", func(_ *harness, d *describer) { d.originals, d.originalData = map[string]bool{"tank": true}, big }},
+	} {
+		media := newDescriber()
+		media.kept["tank"] = tank
+		h := newHarnessConfig(t, map[string]any{mediasvc.Service: media, mediasvc.StickersService: newStickerBox()}, Config{MaxMediaMB: 1, Profiles: []ProfileConfig{ownModel("otogi")}})
+		c.setup(h, media)
+		res := asksAboutTank(h, tankID)
+		if want := "it is over 1 MB, too large to look at; answer from its description"; len(res) != 1 || res[0].Error != want {
+			t.Fatalf("%s: results %+v, want error %q", c.name, res, want)
 		}
 	}
 }

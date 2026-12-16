@@ -133,6 +133,9 @@ func (i invocation) FetchMedia(_ context.Context, _ otogi.Destination, src otogi
 	if i.h.fetchErr != nil {
 		return nil, i.h.fetchErr
 	}
+	if i.h.fetchData != nil {
+		return i.h.fetchData, nil
+	}
 	return []byte("bytes of " + string(src.Locator.Data)), nil
 }
 
@@ -177,21 +180,22 @@ func (h *host) Record(_ context.Context, r otogi.Record) {
 func (h *host) Schedule(string, string, otogi.Job) error { return nil }
 
 type harness struct {
-	t        *testing.T
-	mu       sync.Mutex // guards what the invocation and streams record, for handlers running at once
-	m        *Module
-	host     *host
-	llm      map[string]*provider
-	streams  []*stream
-	replies  []string // sent with Send: command replies
-	sends    []sentEffect
-	sendErr  error  // when set, Send fails with it
-	failSlot string // when set, only Send to this slot fails with sendErr
-	fetchErr error  // when set, FetchMedia fails with it
-	closeErr error  // when set, a stream's Close fails with it, sending nothing
-	sent     int
-	now      time.Time
-	seq      int
+	t         *testing.T
+	mu        sync.Mutex // guards what the invocation and streams record, for handlers running at once
+	m         *Module
+	host      *host
+	llm       map[string]*provider
+	streams   []*stream
+	replies   []string // sent with Send: command replies
+	sends     []sentEffect
+	sendErr   error  // when set, Send fails with it
+	failSlot  string // when set, only Send to this slot fails with sendErr
+	fetchErr  error  // when set, FetchMedia fails with it
+	fetchData []byte // when set, FetchMedia gives it
+	closeErr  error  // when set, a stream's Close fails with it, sending nothing
+	sent      int
+	now       time.Time
+	seq       int
 }
 
 const group = "telegram:chat:1"

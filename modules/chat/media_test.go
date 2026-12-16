@@ -31,12 +31,12 @@ type describer struct {
 	lateAt time.Time
 	// originals names the media whose originals the module keeps, which
 	// Examine takes without bytes; examineErr fails Examine, and
-	// examineBlock has it wait for its context to end. Each call is kept in
-	// examined.
+	// originalData, when set, is what Original gives back. Each call is kept
+	// in examined.
 	originals    map[string]bool
 	originalErr  error // fails Original with it, kept or not
 	examineErr   error
-	examineBlock bool
+	originalData []byte
 	examined     []examineCall
 }
 
@@ -51,7 +51,7 @@ type examineCall struct {
 // Examine answers "<name>: <question>" about media with its bytes (named by
 // them, as the harness fetches "bytes of <name>"), or about media whose
 // original is kept.
-func (d *describer) Examine(ctx context.Context, _ otogi.Destination, md otogi.Media, question string) (string, error) {
+func (d *describer) Examine(_ context.Context, _ otogi.Destination, md otogi.Media, question string) (string, error) {
 	d.mu.Lock()
 	inline := md.Source.Kind == otogi.MediaSourceInline
 	name := string(md.Source.Locator.Data)
@@ -59,14 +59,11 @@ func (d *describer) Examine(ctx context.Context, _ otogi.Destination, md otogi.M
 		name = strings.TrimPrefix(string(md.Source.Inline), "bytes of ")
 	}
 	d.examined = append(d.examined, examineCall{name: name, inline: inline, question: question})
-	kept, err, block := d.originals[name], d.examineErr, d.examineBlock
+	kept, err := d.originals[name], d.examineErr
 	d.mu.Unlock()
 	switch {
 	case !inline && !kept:
 		return "", mediasvc.ErrNotKept
-	case block:
-		<-ctx.Done()
-		return "", ctx.Err()
 	case err != nil:
 		return "", err
 	}
@@ -85,7 +82,11 @@ func (d *describer) Original(_ context.Context, _ otogi.Destination, md otogi.Me
 	if !d.originals[name] {
 		return otogi.Media{}, mediasvc.ErrNotKept
 	}
-	md.Source = otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: []byte("kept bytes of " + name)}
+	data := []byte("kept bytes of " + name)
+	if d.originalData != nil {
+		data = d.originalData
+	}
+	md.Source = otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: data}
 	return md, nil
 }
 
