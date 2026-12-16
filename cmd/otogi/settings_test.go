@@ -423,3 +423,141 @@ func TestCardsCensorThroughTheSafetyModule(t *testing.T) {
 		t.Fatalf("record %+v", last)
 	}
 }
+
+// validSettings are settings each module builds from, for the descriptors
+// the tests below read.
+var validSettings = map[otogi.ModuleID]string{
+	"chat":  `{"profiles": [{"name": "Luna", "keywords": ["luna"], "provider": "gemini", "model": "m"}], "tools": ["notes"]}`,
+	"media": `{"steps": [{"provider": "gemini", "model": "m"}]}`,
+}
+
+func descriptorOf(t *testing.T, id otogi.ModuleID) otogi.ModuleDescriptor {
+	t.Helper()
+	settings, ok := validSettings[id]
+	if !ok {
+		settings = `{}`
+	}
+	env := moduleEnv{llm: func(string) (llm.Provider, error) { return silentModel{}, nil }}
+	m, err := moduleKinds[id].instance([]byte(settings), env)
+	if err != nil {
+		t.Fatalf("%s: %v", id, err)
+	}
+	return m.Descriptor()
+}
+
+// propertiesOf walks a schema document's fields, module level and in $defs.
+func propertiesOf(doc map[string]any, visit func(module bool, name string, prop map[string]any)) {
+	props, _ := doc["properties"].(map[string]any)
+	for name, p := range props {
+		visit(true, name, p.(map[string]any))
+	}
+	defs, _ := doc["$defs"].(map[string]any)
+	for _, d := range defs {
+		props, _ := d.(map[string]any)["properties"].(map[string]any)
+		for name, p := range props {
+			visit(false, name, p.(map[string]any))
+		}
+	}
+}
+
+// A module-level field in a group sits in a group of the item type of a
+// list the panel shows as a summary, whose items that group is a tab of.
+func TestSettingsGroupsMatch(t *testing.T) {
+	for id, k := range moduleKinds {
+		doc, err := k.schemaDocument()
+		if err != nil {
+			t.Fatal(err)
+		}
+		props, _ := doc["properties"].(map[string]any)
+		defs, _ := doc["$defs"].(map[string]any)
+		titles := map[string]bool{}
+		for _, p := range props {
+			prop := p.(map[string]any)
+			if prop["x-summary"] == nil {
+				continue
+			}
+			ref, _ := prop["items"].(map[string]any)["$ref"].(string)
+			item, _ := defs[strings.TrimPrefix(ref, "#/$defs/")].(map[string]any)
+			for _, ip := range item["properties"].(map[string]any) {
+				if g, ok := ip.(map[string]any)["x-group"].(string); ok {
+					titles[g] = true
+				}
+			}
+		}
+		for name, p := range props {
+			if g, ok := p.(map[string]any)["x-group"].(string); ok && !titles[g] {
+				t.Errorf("%s.%s: group %q is in no summary list's items", id, name, g)
+			}
+		}
+		if id != "chat" {
+			continue
+		}
+		for _, name := range []string{"retention", "timeout", "tools", "tool_reserve", "max_media_mb", "described_text", "describe_wait"} {
+			if g, _ := props[name].(map[string]any)["x-group"].(string); !titles[g] {
+				t.Errorf("chat.%s: group %q is in no summary list's items", name, g)
+			}
+		}
+		for _, name := range []string{"people", "profiles"} {
+			if g, ok := props[name].(map[string]any)["x-group"]; ok {
+				t.Errorf("chat.%s is in group %q", name, g)
+			}
+		}
+	}
+}
+
+// What a field says it needs is a module compiled in, and its allowlist.
+func TestSettingsRequiresResolve(t *testing.T) {
+	seen := 0
+	for id, k := range moduleKinds {
+		doc, err := k.schemaDocument()
+		if err != nil {
+			t.Fatal(err)
+		}
+		propertiesOf(doc, func(_ bool, name string, prop map[string]any) {
+			req, ok := prop["x-requires"].(string)
+			if !ok {
+				return
+			}
+			seen++
+			module, list, hasList := strings.Cut(req, "/")
+			if _, ok := moduleKinds[otogi.ModuleID(module)]; !ok {
+				t.Errorf("%s.%s requires %q, which is not a module", id, name, module)
+				return
+			}
+			if !hasList {
+				return
+			}
+			if !slices.ContainsFunc(descriptorOf(t, otogi.ModuleID(module)).Allowlists, func(a otogi.AllowlistSpec) bool { return a.Name == list }) {
+				t.Errorf("%s.%s requires %q, which the %s module has no allowlist named", id, name, req, module)
+			}
+		})
+	}
+	if seen == 0 {
+		t.Fatal("no field says what it requires")
+	}
+}
+
+// A field that lists allowlists by a prefix has at least one allowlist its
+// module declares by it.
+func TestSettingsListsClaimed(t *testing.T) {
+	seen := 0
+	for id, k := range moduleKinds {
+		doc, err := k.schemaDocument()
+		if err != nil {
+			t.Fatal(err)
+		}
+		propertiesOf(doc, func(_ bool, name string, prop map[string]any) {
+			prefix, ok := prop["x-lists"].(string)
+			if !ok {
+				return
+			}
+			seen++
+			if !slices.ContainsFunc(descriptorOf(t, id).Allowlists, func(a otogi.AllowlistSpec) bool { return strings.HasPrefix(a.Name, prefix) }) {
+				t.Errorf("%s.%s lists %q, which the module declares no allowlist by", id, name, prefix)
+			}
+		})
+	}
+	if seen == 0 {
+		t.Fatal("no field lists allowlists")
+	}
+}
