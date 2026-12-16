@@ -222,7 +222,7 @@ function SettingsEditor({
   const dirty = diff.length > 0;
   /** reveal goes to the page that shows a field, if it is not the one shown, and focuses it there. */
   const reveal = (path: string) => {
-    const to = at && go ? pageOf(root, values, path, at) : at;
+    const to = at && go ? pageOf(root, values, path, at, view.added) : at;
     if (to && go && pageKey(to) !== here) go(to);
     show(path, to ? pageKey(to) : here);
   };

@@ -443,3 +443,20 @@ test("pageOf finds the page that shows a field", () => {
   assert.deepEqual(pageOf(grouped, settings, "profiles", { in: "profiles", item: "Eku" }), {});
   assert.deepEqual(pageOf(root, {}, "judge.rules", {}), {});
 });
+
+test("pageOf addresses an unsaved item by its place, even when it has a name", () => {
+  const settings = { profiles: [{ name: "Luna" }, { name: "Eku" }, { name: "Luna" }, { name: "Fresh" }] };
+  const added = new Set(["profiles[2]", "profiles[3]"]);
+  assert.deepEqual(pageOf(grouped, settings, "profiles[2].name", {}, added), { in: "profiles", new: 2 });
+  assert.deepEqual(pageOf(grouped, settings, "profiles[3].judge.wake", { in: "profiles", item: "Eku" }, added), {
+    in: "profiles",
+    new: 3,
+  });
+  assert.deepEqual(pageOf(grouped, settings, "profiles[0].judge.wake", {}, added), { in: "profiles", item: "Luna" });
+});
+
+test("pageOf stays on the current page for a problem that names no field", () => {
+  const settings = { profiles: [{ name: "Luna" }] };
+  assert.deepEqual(pageOf(grouped, settings, "", {}), {});
+  assert.deepEqual(pageOf(grouped, settings, "", { in: "profiles", item: "Luna" }), { in: "profiles", item: "Luna" });
+});

@@ -445,13 +445,17 @@ export function listTarget(
  * settings are: the page of the item a path is under, saved by its key and
  * unsaved by its place; for a field shown on every item's page, the page of
  * the item being read, else the first item's; for the rest, the module's,
- * which is the empty search. current is the search of the page being read. */
+ * which is the empty search; for no field at all, the page being read.
+ * current is the search of the page being read; added holds the paths
+ * (list[index]) of items not saved, which are addressed by place. */
 export function pageOf(
   root: JSONSchema,
   settings: unknown,
   path: string,
   current: { in?: string; item?: string; new?: number },
+  added: ReadonlySet<string> = new Set(),
 ): { in?: string; item?: string; new?: number } {
+  if (!path) return current;
   const list = summaryList(root, root);
   if (!list) return {};
   const listSchema = resolve(root, root.properties?.[list] ?? {});
@@ -460,12 +464,15 @@ export function pageOf(
   const at = (index: number) => {
     if (current.in === list && current.new === index) return { in: list, new: index };
     const key = (values[index] as Record<string, unknown> | null | undefined)?.[keyField];
-    return typeof key === "string" && key ? { in: list, item: key } : { in: list, new: index };
+    return typeof key === "string" && key && !added.has(`${list}[${index}]`)
+      ? { in: list, item: key }
+      : { in: list, new: index };
   };
   const under = new RegExp(`^${list}\\[(\\d+)\\]`).exec(path);
   if (under) return at(Number(under[1]));
   const key = path.split(/[.[]/)[0] ?? "";
-  if (moduleKeys(root, resolve(root, listSchema.items ?? {})).includes(key) || values.length === 0) return {};
+  const onItems = [...shared(root, resolve(root, listSchema.items ?? {})).values()].some((keys) => keys.includes(key));
+  if (!onItems || values.length === 0) return {};
   const reading = itemOf(current);
   if (reading?.list === list)
     return reading.item !== undefined ? { in: list, item: reading.item } : { in: list, new: reading.index };

@@ -233,7 +233,8 @@ function ListPage({ module, go, activity }: { module: Module; go: Go; activity: 
                         <span className="block wrap-anywhere font-mono text-muted-foreground text-xs">
                           {summaryOf(summary, value).join(" · ")}
                         </span>
-                        <span className="mt-1 flex flex-wrap gap-1 empty:hidden">
+                        <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
+                          {inside.length > 0 && <RowProblems count={inside.length} />}
                           {badges(root, a.item, value).map((b) => (
                             <Badge key={b} variant="outline">
                               {b}
@@ -241,7 +242,6 @@ function ListPage({ module, go, activity }: { module: Module; go: Go; activity: 
                           ))}
                         </span>
                       </span>
-                      {inside.length > 0 && <RowProblems count={inside.length} />}
                       {chats !== undefined && (
                         <span className="flex-none text-muted-foreground text-xs tabular">
                           {chats} {chats === 1 ? "chat" : "chats"}

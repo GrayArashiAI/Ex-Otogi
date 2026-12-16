@@ -88,7 +88,8 @@ export function useReveal(id: string, here = "") {
       control = document.getElementById(controlId(id, path));
     }
     control?.focus({ preventScroll: true });
-    control?.scrollIntoView({ block: "center" });
+    // After the frame: a navigation's own scroll reset runs once it has rendered, and must not undo this.
+    requestAnimationFrame(() => control?.scrollIntoView({ block: "center" }));
     setTarget(null);
   }, [target, id, here]);
   return {
