@@ -446,22 +446,22 @@ func descriptorOf(t *testing.T, id otogi.ModuleID) otogi.ModuleDescriptor {
 }
 
 // propertiesOf walks a schema document's fields, module level and in $defs.
-func propertiesOf(doc map[string]any, visit func(module bool, name string, prop map[string]any)) {
+func propertiesOf(doc map[string]any, visit func(name string, prop map[string]any)) {
 	props, _ := doc["properties"].(map[string]any)
 	for name, p := range props {
-		visit(true, name, p.(map[string]any))
+		visit(name, p.(map[string]any))
 	}
 	defs, _ := doc["$defs"].(map[string]any)
 	for _, d := range defs {
 		props, _ := d.(map[string]any)["properties"].(map[string]any)
 		for name, p := range props {
-			visit(false, name, p.(map[string]any))
+			visit(name, p.(map[string]any))
 		}
 	}
 }
 
 // A module-level field in a group sits in a group of the item type of a
-// list the panel shows as a summary, whose items that group is a tab of.
+// list the panel shows as a summary, whose items have a group of that title.
 func TestSettingsGroupsMatch(t *testing.T) {
 	for id, k := range moduleKinds {
 		doc, err := k.schemaDocument()
@@ -513,7 +513,7 @@ func TestSettingsRequiresResolve(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		propertiesOf(doc, func(_ bool, name string, prop map[string]any) {
+		propertiesOf(doc, func(name string, prop map[string]any) {
 			req, ok := prop["x-requires"].(string)
 			if !ok {
 				return
@@ -546,7 +546,7 @@ func TestSettingsListsClaimed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		propertiesOf(doc, func(_ bool, name string, prop map[string]any) {
+		propertiesOf(doc, func(name string, prop map[string]any) {
 			prefix, ok := prop["x-lists"].(string)
 			if !ok {
 				return
