@@ -154,7 +154,7 @@ func (l *looker) show(ctx context.Context, id string, md otogi.Media) (any, erro
 		return map[string]string{"id": id, "said": md.Transcript}, nil
 	case ctx.Err() != nil:
 		return nil, lookFailed(ctx.Err())
-	case sh.note == "too large to show":
+	case sh.big:
 		return nil, fmt.Errorf("it is over %d MB, too large to look at; answer from its description", l.m.cfg.MaxMediaMB)
 	}
 	return nil, errors.New("its original can no longer be fetched; answer from its description")
@@ -194,7 +194,7 @@ func lookFailed(err error) error {
 	case errors.Is(err, mediasvc.ErrNotDescribed), errors.Is(err, mediasvc.ErrNotAllowed):
 		return errors.New("this media cannot be looked at; answer from its description")
 	}
-	return err
+	return fmt.Errorf("%w; answer from its description", err)
 }
 
 // find returns the media the reply was shown as id: in the messages it

@@ -699,6 +699,7 @@ func (m *Module) maxMedia() int64 { return int64(m.cfg.MaxMediaMB) << 20 }
 type shownMedia struct {
 	part *otogi.Message // the media as a part; nil when none
 	note string         // why part is nil, "" for media the platform transcribed
+	big  bool           // part is nil because the media is over the size limit
 }
 
 // message is the media on its own: its picture in an element of its kind, or
@@ -735,7 +736,7 @@ func (m *Module) loadMedia(ctx context.Context, inv otogi.Invocation, from otogi
 			payload["error"] = err.Error()
 		}
 		m.host.Record(ctx, otogi.Record{Kind: "chat.media_skipped", Outcome: "skipped", Payload: payload})
-		return shownMedia{note: note}
+		return shownMedia{note: note, big: reason == "too large"}
 	}
 	if media.ByteSize > m.maxMedia() {
 		return skipped("too large", "too large to show", nil, media.ByteSize)
@@ -744,8 +745,11 @@ func (m *Module) loadMedia(ctx context.Context, inv otogi.Invocation, from otogi
 	if media.Source.Kind != otogi.MediaSourceInline {
 		data, err = inv.FetchMedia(ctx, from, media.Source)
 	}
-	if err != nil || int64(len(data)) > m.maxMedia() {
-		return skipped("could not be loaded", "could not be loaded", err, int64(len(data)))
+	if err != nil {
+		return skipped("could not be loaded", "could not be loaded", err, 0)
+	}
+	if int64(len(data)) > m.maxMedia() {
+		return skipped("too large", "too large to show", nil, int64(len(data)))
 	}
 	media.Source = otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: data}
 	media.ByteSize = int64(len(data))
