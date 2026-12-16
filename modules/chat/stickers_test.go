@@ -370,3 +370,23 @@ func TestStickerListIsCachedWithThePersona(t *testing.T) {
 		t.Fatal("both chats got the same system prompt; the test is not telling chats apart")
 	}
 }
+
+// A media block alone makes the module look up the stickers, so it declares them.
+func TestDescriptorRequiresWhatStartLooksUp(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		media *MediaConfig
+		want  []string
+	}{
+		"no media block": {nil, nil},
+		"media block":    {&MediaConfig{AsText: true}, []string{mediasvc.Service, mediasvc.StickersService}},
+	} {
+		m, err := New(Config{Profiles: []ProfileConfig{{Name: "otogi", Keywords: []string{"otogi"}, Provider: "p", Model: "m", Media: c.media}}}, func(string) (llm.Provider, error) { return &provider{}, nil }, nil)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if got := m.Descriptor().Requires; strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("%s: requires %v, want %v", name, got, c.want)
+		}
+	}
+}

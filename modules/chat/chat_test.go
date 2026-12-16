@@ -145,6 +145,7 @@ type host struct {
 	storage  *modulestore.Storage
 	records  []otogi.Record
 	services map[string]any
+	requires map[string]bool      // the services the descriptor declares: the only ones the module may look up
 	lists    map[[2]string]string // list, chat → who added it
 	recorded func(otogi.Record)   // when set, sees each record as it is written
 }
@@ -155,6 +156,9 @@ func (h *host) Allowed(list, chat string) bool {
 }
 
 func (h *host) Service(name string) (any, bool) {
+	if h.requires != nil && !h.requires[name] {
+		return nil, false
+	}
 	s, ok := h.services[name]
 	return s, ok
 }
@@ -252,6 +256,10 @@ func newHarnessConfig(t *testing.T, services map[string]any, c Config) *harness 
 		t.Fatal(err)
 	}
 	h.m.now = h.clock
+	h.host.requires = map[string]bool{}
+	for _, r := range h.m.Descriptor().Requires {
+		h.host.requires[r] = true
+	}
 	if err := h.m.Start(context.Background(), h.host); err != nil {
 		t.Fatal(err)
 	}

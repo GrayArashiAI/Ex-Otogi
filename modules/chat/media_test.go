@@ -260,8 +260,8 @@ func TestWithoutMediaNoDescriptions(t *testing.T) {
 
 func TestAsText(t *testing.T) {
 	h := newHarnessWith(t, map[string]any{mediasvc.Service: newDescriber()}, mediaProfile(true))
-	if req := h.m.Descriptor().Requires; len(req) != 1 || req[0] != mediasvc.Service {
-		t.Fatalf("requires %v, want the media service", req)
+	if req := h.m.Descriptor().Requires; strings.Join(req, ",") != mediasvc.Service+","+mediasvc.StickersService {
+		t.Fatalf("requires %v, want the media services", req)
 	}
 	h.mustHandle(h.message("Alice", "", withParts("otogi, what is this?", photo("cat"))))
 	req := h.llm["otogi"].requests[0]

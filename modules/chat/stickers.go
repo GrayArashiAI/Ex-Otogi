@@ -31,6 +31,10 @@ func (m *Module) sendsStickers() bool {
 	return false
 }
 
+// looksAtStickers reports whether the module needs the kept stickers: to send
+// them, or for examine_media to look at one by number.
+func (m *Module) looksAtStickers() bool { return m.sendsStickers() || m.describes() }
+
 // stickerPick is the stickers shown to an agent in one reply, every kept
 // sticker it may send by number, and the one it picked.
 type stickerPick struct {
