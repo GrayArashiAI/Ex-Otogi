@@ -55,9 +55,12 @@ func toolList(specs []llm.ToolSpec, server map[string]bool) ([]map[string]any, e
 }
 
 // replacedPart is a media or file part sent as a text mark, for the record.
+// A function result's media has Call and Index in place of Part.
 type replacedPart struct {
 	Turn      int    `json:"turn"`
-	Part      string `json:"part"`
+	Part      string `json:"part,omitempty"`
+	Call      string `json:"call,omitempty"`
+	Index     int    `json:"index,omitempty"`
 	MediaType string `json:"media_type"`
 	Bytes     int    `json:"bytes"`
 }
@@ -102,6 +105,23 @@ func (p *Provider) messages(req llm.Request) ([]json.RawMessage, []replacedPart,
 					break
 				}
 			}
+			// Tool messages take text only, so media follows them as user
+			// messages, after every tool message of the turn.
+			for _, r := range t.Results {
+				if err != nil || len(r.Media) == 0 {
+					continue
+				}
+				var msg map[string]any
+				var gone []replacedPart
+				msg, gone, err = resultMediaMessage(r)
+				for _, g := range gone {
+					g.Turn = i
+					replaced = append(replaced, g)
+				}
+				if err == nil {
+					err = add(msg)
+				}
+			}
 		default:
 			var msg map[string]any
 			var gone []replacedPart
@@ -143,26 +163,14 @@ func turnMessage(t llm.Turn) (map[string]any, []replacedPart, error) {
 			if part.Media == nil || part.Media.Source.Kind != otogi.MediaSourceInline {
 				return nil, nil, fmt.Errorf("media part %q is not inline (see llm.Inline): %w", part.ID, otogi.ErrInvalid)
 			}
-			data := part.Media.Source.Inline
-			mime := part.Media.MediaType
-			if mime == "" {
-				mime, _, _ = strings.Cut(http.DetectContentType(data), ";")
-			}
-			if strings.HasPrefix(mime, "image/") && role == "user" {
+			block, gone := mediaBlock(*part.Media, role == "user")
+			if gone == nil {
 				images = true
-				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)}})
-				continue
+			} else {
+				gone.Part = string(part.ID)
+				replaced = append(replaced, *gone)
 			}
-			kind, _, _ := strings.Cut(mime, "/")
-			if kind != "image" && kind != "video" && kind != "audio" {
-				kind = "file"
-			}
-			mark := "[" + kind + ": not shown, this model takes text and images only]"
-			if role == "assistant" {
-				mark = "[" + kind + ": not shown]"
-			}
-			parts = append(parts, map[string]any{"type": "text", "text": mark})
-			replaced = append(replaced, replacedPart{Part: string(part.ID), MediaType: mime, Bytes: len(data)})
+			parts = append(parts, block)
 		default:
 			return nil, nil, fmt.Errorf("%s part %q: %w", part.Kind, part.ID, otogi.ErrUnsupported)
 		}
@@ -189,6 +197,47 @@ func turnMessage(t llm.Turn) (map[string]any, []replacedPart, error) {
 		msg["tool_calls"] = calls
 	}
 	return msg, replaced, nil
+}
+
+// resultMediaMessage is the user message that carries the media a function
+// shows the model, which a tool message cannot. It exists only on the wire.
+func resultMediaMessage(r llm.Result) (map[string]any, []replacedPart, error) {
+	parts := []map[string]any{{"type": "text", "text": "Media from " + r.Name + " (call " + r.CallID + "):"}}
+	var replaced []replacedPart
+	for i, m := range r.Media {
+		if m.Source.Kind != otogi.MediaSourceInline {
+			return nil, nil, fmt.Errorf("result of %s: media %d is not inline (see llm.Inline): %w", r.Name, i, otogi.ErrInvalid)
+		}
+		block, gone := mediaBlock(m, true)
+		if gone != nil {
+			gone.Call, gone.Index = r.CallID, i
+			replaced = append(replaced, *gone)
+		}
+		parts = append(parts, block)
+	}
+	return map[string]any{"role": "user", "content": parts}, replaced, nil
+}
+
+// mediaBlock is an inline media as a content block: an image_url for an image
+// in a user message, otherwise a text mark and the replacedPart recording it.
+func mediaBlock(m otogi.Media, user bool) (map[string]any, *replacedPart) {
+	data := m.Source.Inline
+	mime := m.MediaType
+	if mime == "" {
+		mime, _, _ = strings.Cut(http.DetectContentType(data), ";")
+	}
+	if strings.HasPrefix(mime, "image/") && user {
+		return map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)}}, nil
+	}
+	kind, _, _ := strings.Cut(mime, "/")
+	if kind != "image" && kind != "video" && kind != "audio" {
+		kind = "file"
+	}
+	mark := "[" + kind + ": not shown, this model takes text and images only]"
+	if !user {
+		mark = "[" + kind + ": not shown]"
+	}
+	return map[string]any{"type": "text", "text": mark}, &replacedPart{MediaType: mime, Bytes: len(data)}
 }
 
 // digest is v's JSON form with the bytes a conversation resends on every

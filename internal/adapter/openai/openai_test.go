@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -651,5 +652,55 @@ func TestMalformedArguments(t *testing.T) {
 	}
 	if !strings.Contains(string(resp.Turn.Native.Data), `"arguments":"{\"in\":"`) {
 		t.Fatalf("native = %s", resp.Turn.Native.Data)
+	}
+}
+
+// Chat Completions tool messages take text only, so the media a function
+// shows follows the tool messages as a user message, built per request.
+func TestToolResultMediaFollowsAsUserMessage(t *testing.T) {
+	p, srv, _ := setup(t, fixture(t, "text"))
+	jpeg := []byte{0xff, 0xd8, 0xff, 0xe0}
+	inline := func(mime string, data []byte) otogi.Media {
+		return otogi.Media{MediaType: mime, Source: otogi.MediaSource{Kind: otogi.MediaSourceInline, Inline: data}}
+	}
+	model := llm.Turn{Role: llm.RoleModel, Calls: []llm.Call{{ID: "c1", Name: "now"}, {ID: "c2", Name: "show_media"}}}
+	result := llm.Turn{Role: llm.RoleTool, Results: []llm.Result{
+		{CallID: "c1", Name: "now", Output: json.RawMessage(`"noon"`)},
+		{CallID: "c2", Name: "show_media", Output: json.RawMessage(`{"shown":2}`), Media: []otogi.Media{inline("image/jpeg", jpeg), inline("video/mp4", []byte("vid!"))}},
+	}}
+	resp, err := p.Generate(context.Background(), llm.Request{Model: "deepseek-flash", Turns: []llm.Turn{userText("look"), model, result}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, _ := srv.requests()[0]["messages"].([]any)
+	if len(messages) != 5 {
+		t.Fatalf("messages = %v", messages)
+	}
+	if !reflect.DeepEqual(messages[2], map[string]any{"role": "tool", "tool_call_id": "c1", "content": `"noon"`}) ||
+		!reflect.DeepEqual(messages[3], map[string]any{"role": "tool", "tool_call_id": "c2", "content": `{"shown":2}`}) {
+		t.Fatalf("tool messages = %v %v", messages[2], messages[3])
+	}
+	want := map[string]any{"role": "user", "content": []any{
+		map[string]any{"type": "text", "text": "Media from show_media (call c2):"},
+		map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)}},
+		map[string]any{"type": "text", "text": "[video: not shown, this model takes text and images only]"},
+	}}
+	if !reflect.DeepEqual(messages[4], want) {
+		t.Fatalf("user = %v", messages[4])
+	}
+	if wantW := []llm.WithheldPart{{Call: "c2", Index: 1, MediaType: "video/mp4", Bytes: 4}}; !reflect.DeepEqual(resp.Withheld, wantW) {
+		t.Fatalf("withheld = %+v, want %+v", resp.Withheld, wantW)
+	}
+}
+
+func TestToolResultWithoutMediaAddsNothing(t *testing.T) {
+	p, srv, _ := setup(t, fixture(t, "text"))
+	model := llm.Turn{Role: llm.RoleModel, Calls: []llm.Call{{ID: "c1", Name: "now"}}}
+	result := llm.Turn{Role: llm.RoleTool, Results: []llm.Result{{CallID: "c1", Name: "now", Output: json.RawMessage(`"noon"`)}}}
+	if _, err := p.Generate(context.Background(), llm.Request{Model: "deepseek-flash", Turns: []llm.Turn{userText("time?"), model, result}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if messages, _ := srv.requests()[0]["messages"].([]any); len(messages) != 3 {
+		t.Fatalf("messages = %v", messages)
 	}
 }

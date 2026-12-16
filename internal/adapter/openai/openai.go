@@ -148,7 +148,7 @@ func (p *Provider) Generate(ctx context.Context, req llm.Request, partial func(o
 		return llm.Response{}, err
 	}
 	for _, r := range replaced {
-		resp.Withheld = append(resp.Withheld, llm.WithheldPart{Part: otogi.PartID(r.Part), MediaType: r.MediaType, Bytes: r.Bytes})
+		resp.Withheld = append(resp.Withheld, llm.WithheldPart{Part: otogi.PartID(r.Part), Call: r.Call, Index: r.Index, MediaType: r.MediaType, Bytes: r.Bytes})
 	}
 	return resp, nil
 }
