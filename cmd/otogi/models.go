@@ -37,7 +37,10 @@ type openAISettings struct {
 	BaseURL string       `json:"base_url" doc:"The API's base, without /chat/completions, for example https://api.deepseek.com or https://api.openai.com/v1."`
 	APIKey  otogi.Secret `json:"api_key" doc:"The key that authenticates requests."`
 	// ServerTools are the built-ins the service runs itself.
-	ServerTools []string `json:"server_tools,omitempty" enum:"web_search,url_context" doc:"Built-in tools the service runs itself: DeepSeek runs both, as its server tools deepseek_web_search and deepseek_read_url. Leave empty for any other service; an agent on it searches through its search setting, and saving an agent that lists a built-in its provider does not run is refused."`
+	Headers map[string]string `json:"headers,omitempty" doc:"Headers sent with every request, by name, such as the User-Agent a service asks its clients to identify themselves with. Authorization, Content-Type and Accept are set by Otogi and cannot be replaced."`
+	// SessionHeader names the header carrying a conversation's session ID.
+	SessionHeader string   `json:"session_header,omitempty" doc:"A header that carries a stable ID for the conversation a call belongs to, for a service that routes and caches by session, such as x-opencode-session for OpenCode Go: each module sends its own ID in each conversation, a digest that does not reveal the conversation. Leave empty for a service that asks for none."`
+	ServerTools   []string `json:"server_tools,omitempty" enum:"web_search,url_context" doc:"Built-in tools the service runs itself: DeepSeek runs both, as its server tools deepseek_web_search and deepseek_read_url. Leave empty for any other service; an agent on it searches through its search setting, and saving an agent that lists a built-in its provider does not run is refused."`
 }
 
 type typeSafeSettings struct {
@@ -99,7 +102,18 @@ func (c modelsSettings) validate() []error {
 		check(kindGemini, name, c.Gemini[name].BaseURL, false)
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.OpenAI)) {
-		check(kindOpenAI, name, c.OpenAI[name].BaseURL, true)
+		o := c.OpenAI[name]
+		check(kindOpenAI, name, o.BaseURL, true)
+		for _, h := range slices.Sorted(maps.Keys(o.Headers)) {
+			if err := openai.CheckHeader(h, o.Headers[h]); err != nil {
+				errs = append(errs, &otogi.SettingError{Path: "openai." + name + ".headers." + h, Err: err})
+			}
+		}
+		if o.SessionHeader != "" {
+			if err := openai.CheckHeader(o.SessionHeader, ""); err != nil {
+				errs = append(errs, &otogi.SettingError{Path: "openai." + name + ".session_header", Err: err})
+			}
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.TypeSafe)) {
 		check(kindTypeSafe, name, c.TypeSafe[name].BaseURL, false)
@@ -147,7 +161,10 @@ func buildProviders(c modelsSettings, secret func(name string) (string, bool), r
 		if err != nil {
 			return providers{}, &otogi.SettingError{Path: "openai." + name + ".api_key", Err: err}
 		}
-		p, err := openai.New(openai.Config{Name: name, BaseURL: o.BaseURL, APIKey: key, ServerTools: o.ServerTools, Recorder: recorder, Logger: log.With("component", "llm:"+name)})
+		p, err := openai.New(openai.Config{
+			Name: name, BaseURL: o.BaseURL, APIKey: key, Headers: o.Headers, SessionHeader: o.SessionHeader, ServerTools: o.ServerTools,
+			Recorder: recorder, Logger: log.With("component", "llm:"+name),
+		})
 		if err != nil {
 			return providers{}, fmt.Errorf("openai.%s: %w", name, err)
 		}

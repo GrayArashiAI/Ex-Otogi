@@ -16,11 +16,14 @@ package openai
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -45,6 +48,14 @@ type Config struct {
 	BaseURL string
 	// APIKey authenticates requests.
 	APIKey string
+	// Headers are sent with every request, such as a User-Agent the service
+	// asks clients to identify themselves with. They cannot replace the
+	// headers the provider sets itself.
+	Headers map[string]string
+	// SessionHeader, when set, names a header that carries a stable ID for
+	// the conversation a call belongs to, which some services route and
+	// cache by: the same module in the same conversation sends the same ID.
+	SessionHeader string
 	// ServerTools names the built-in tools the service runs itself:
 	// llm.BuiltinWebSearch, llm.BuiltinURLContext. A request that lists any
 	// other built-in is refused.
@@ -60,6 +71,8 @@ type Provider struct {
 	name     string
 	endpoint string
 	key      string
+	headers  map[string]string
+	session  string
 	server   map[string]bool
 	client   *http.Client
 	recorder otogi.Recorder
@@ -78,6 +91,16 @@ func New(cfg Config) (*Provider, error) {
 	case cfg.APIKey == "":
 		return nil, fmt.Errorf("openai %s: an API key is required: %w", cfg.Name, otogi.ErrInvalid)
 	}
+	for name, value := range cfg.Headers {
+		if err := CheckHeader(name, value); err != nil {
+			return nil, fmt.Errorf("openai %s: header %q: %w: %w", cfg.Name, name, err, otogi.ErrInvalid)
+		}
+	}
+	if cfg.SessionHeader != "" {
+		if err := CheckHeader(cfg.SessionHeader, ""); err != nil {
+			return nil, fmt.Errorf("openai %s: session header %q: %w: %w", cfg.Name, cfg.SessionHeader, err, otogi.ErrInvalid)
+		}
+	}
 	server := map[string]bool{}
 	for _, name := range cfg.ServerTools {
 		if builtins[name] == "" {
@@ -86,7 +109,8 @@ func New(cfg Config) (*Provider, error) {
 		server[name] = true
 	}
 	return &Provider{
-		name: cfg.Name, endpoint: strings.TrimSuffix(cfg.BaseURL, "/") + "/chat/completions", key: cfg.APIKey, server: server,
+		name: cfg.Name, endpoint: strings.TrimSuffix(cfg.BaseURL, "/") + "/chat/completions", key: cfg.APIKey,
+		headers: maps.Clone(cfg.Headers), session: cfg.SessionHeader, server: server,
 		client: &http.Client{}, recorder: cfg.Recorder, log: cfg.Logger, backoff: time.Second,
 	}, nil
 }
@@ -115,7 +139,7 @@ func (p *Provider) Generate(ctx context.Context, req llm.Request, partial func(o
 	if err != nil {
 		return llm.Response{}, fmt.Errorf("openai %s: encode request: %w", p.name, err)
 	}
-	c := &call{started: started, partial: partial, name: p.name, plain: req.Plain}
+	c := &call{started: started, partial: partial, name: p.name, plain: req.Plain, session: sessionID(ctx)}
 
 	var serverDelay time.Duration
 	base := retry.WithMaxRetries(maxAttempts-1, retry.WithCappedDuration(30*time.Second, retry.WithJitterPercent(20, retry.NewExponential(p.backoff))))
@@ -160,9 +184,12 @@ func (p *Provider) attempt(ctx context.Context, body []byte, c *call) error {
 	if err != nil {
 		return fmt.Errorf("openai %s: %w: %w", p.name, otogi.ErrInvalid, err)
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+p.key)
+	p.setHeaders(httpReq.Header)
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
+	if p.session != "" && c.session != "" {
+		httpReq.Header.Set(p.session, c.session)
+	}
 	res, err := p.client.Do(httpReq)
 	a.Headers = since(a.started)
 	if err != nil {
@@ -182,6 +209,49 @@ func (p *Provider) attempt(ctx context.Context, body []byte, c *call) error {
 		a.Error = err.Error()
 	}
 	return err
+}
+
+// setHeaders puts the configured headers and the key on a request.
+func (p *Provider) setHeaders(h http.Header) {
+	for name, value := range p.headers {
+		h.Set(name, value)
+	}
+	h.Set("Authorization", "Bearer "+p.key)
+}
+
+// reserved are the headers the provider sets itself.
+var reserved = map[string]bool{"Authorization": true, "Content-Type": true, "Accept": true, "Content-Length": true, "Host": true}
+
+// CheckHeader refuses a header name that is not an HTTP token or is one the
+// provider sets itself, and a value with a line break or other control
+// character; New checks Config.Headers and Config.SessionHeader with it.
+func CheckHeader(name, value string) error {
+	if name == "" || strings.IndexFunc(name, func(r rune) bool { return r <= ' ' || r >= 0x7f || strings.ContainsRune(`"(),/:;<=>?@[\]{}`, r) }) >= 0 {
+		return errors.New("not a header name")
+	}
+	if reserved[http.CanonicalHeaderKey(name)] {
+		return errors.New("set by the provider itself")
+	}
+	if strings.IndexFunc(value, func(r rune) bool { return (r < ' ' && r != '\t') || r == 0x7f }) >= 0 {
+		return errors.New("the value has a control character")
+	}
+	return nil
+}
+
+// sessionID is the session header's value for the work ctx carries: a
+// digest of its module and conversation, or of its module and origin for a
+// job or timer. Empty without work.
+func sessionID(ctx context.Context) string {
+	w, ok := otogi.WorkFrom(ctx)
+	if !ok || w.Module == "" {
+		return ""
+	}
+	key := string(w.Module) + "\x00" + w.Origin
+	if d := w.Destination; d.Conversation != "" {
+		key = string(w.Module) + "\x00" + string(d.Platform) + "\x00" + string(d.Account) + "\x00" + string(d.Conversation)
+	}
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:16])
 }
 
 // statusError is the error for a response with a failing status: rate

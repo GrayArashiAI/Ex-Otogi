@@ -261,6 +261,8 @@ func TestRefusedSettingsNameTheirFields(t *testing.T) {
 			[]string{"gemini.Free", "gemini.gemini.base_url", "openai.DeepSeek", "openai.ds.base_url", "openai.gemini"}},
 		{"/api/system/models/settings", `{"gemini": {"free": {"api_key": "${OTOGI_TEST_UNSET}"}}}`, []string{"gemini.free.api_key"}},
 		{"/api/system/models/settings", `{"openai": {"ds": {"base_url": "https://deepseek.test", "api_key": "${OTOGI_TEST_UNSET}"}}}`, []string{"openai.ds.api_key"}},
+		{"/api/system/models/settings", `{"openai": {"go": {"base_url": "https://go.test", "api_key": "${OTOGI_TEST_GEMINI_KEY}", "headers": {"Authorization": "x", "User-Agent": "Ex-Otogi"}, "session_header": "a b"}}}`,
+			[]string{"openai.go.headers.Authorization", "openai.go.session_header"}},
 		{"/api/system/general/settings", `{"operators": ["alice", "telegram:user:1"], "command_prefixes": ["/", ""]}`, []string{"operators[0]", "command_prefixes[1]"}},
 		{"/api/system/accounts/settings", `{"telegram": [{"account": "a", "app_id": 1, "app_hash": "${OTOGI_TEST_UNSET}"}, {"account": "a", "app_id": 2, "app_hash": "${OTOGI_TEST_UNSET}"}]}`,
 			[]string{"telegram[1].account"}},

@@ -38,7 +38,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]llm.Model, error) {
 	if err != nil {
 		return nil, fmt.Errorf("openai %s: %w: %w", p.name, otogi.ErrInvalid, err)
 	}
-	req.Header.Set("Authorization", "Bearer "+p.key)
+	p.setHeaders(req.Header)
 	res, err := p.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("openai %s: GET %s: %w: %w", p.name, url, otogi.ErrUnavailable, err)

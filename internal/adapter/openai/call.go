@@ -22,7 +22,8 @@ type call struct {
 	name     string
 	started  time.Time
 	partial  func(otogi.Message) error
-	plain    bool // the request's Plain
+	plain    bool   // the request's Plain
+	session  string // the session header's value, if the provider sends one
 	attempts []*attempt
 
 	// Per attempt; see reset.

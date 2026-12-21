@@ -58,6 +58,7 @@ func payload(t *testing.T, r otogi.Record) map[string]any {
 type server struct {
 	mu        sync.Mutex
 	bodies    []map[string]any
+	headers   []http.Header
 	responses []func(w http.ResponseWriter, r *http.Request)
 }
 
@@ -66,6 +67,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	s.mu.Lock()
 	s.bodies = append(s.bodies, body)
+	s.headers = append(s.headers, r.Header.Clone())
 	n := len(s.bodies)
 	s.mu.Unlock()
 	if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "Bearer key" {
@@ -452,6 +454,70 @@ func TestUnsupportedBuiltinRecorded(t *testing.T) {
 
 // A server tool the adapter has no wire type for is refused when the
 // provider is built, not dropped.
+func TestHeadersAndSession(t *testing.T) {
+	srv := &server{responses: []func(http.ResponseWriter, *http.Request){fixture(t, "text")}}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	p, err := New(Config{
+		Name: "go", BaseURL: ts.URL, APIKey: "key", Headers: map[string]string{"User-Agent": "Ex-Otogi"}, SessionHeader: "x-opencode-session",
+		Recorder: &recorder{}, Logger: quiet,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := otogi.Destination{Platform: "qq", Account: "eku", Conversation: "group:1"}
+	works := []context.Context{
+		otogi.ContextWithWork(context.Background(), otogi.Work{Module: "chat", Origin: "e1", Destination: chat}),
+		otogi.ContextWithWork(context.Background(), otogi.Work{Module: "chat", Origin: "e2", Destination: chat}),
+		otogi.ContextWithWork(context.Background(), otogi.Work{Module: "chat", Origin: "e3", Destination: otogi.Destination{Platform: "qq", Account: "eku", Conversation: "group:2"}}),
+		otogi.ContextWithWork(context.Background(), otogi.Work{Module: "media", Origin: "e4", Destination: chat}),
+		context.Background(),
+	}
+	for _, ctx := range works {
+		if _, err := p.Generate(ctx, llm.Request{Model: "m", Turns: []llm.Turn{userText("hi")}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sessions []string
+	for i, h := range srv.headers {
+		if h.Get("User-Agent") != "Ex-Otogi" || h.Get("Authorization") != "Bearer key" {
+			t.Errorf("request %d: User-Agent %q, Authorization %q", i, h.Get("User-Agent"), h.Get("Authorization"))
+		}
+		sessions = append(sessions, h.Get("X-Opencode-Session"))
+	}
+	if sessions[0] == "" || sessions[0] != sessions[1] {
+		t.Errorf("one module in one conversation sends one session: %q", sessions[:2])
+	}
+	if sessions[2] == sessions[0] || sessions[3] == sessions[0] || sessions[2] == sessions[3] {
+		t.Errorf("another conversation or module sends another session: %q", sessions)
+	}
+	if sessions[4] != "" {
+		t.Errorf("a call outside any work sends session %q", sessions[4])
+	}
+	if strings.Contains(sessions[0], "group") {
+		t.Errorf("the session %q shows the conversation", sessions[0])
+	}
+}
+
+func TestNewRefusesBadHeaders(t *testing.T) {
+	for _, tc := range []struct {
+		headers map[string]string
+		session string
+	}{
+		{headers: map[string]string{"Authorization": "Bearer other"}},
+		{headers: map[string]string{"content-type": "text/plain"}},
+		{headers: map[string]string{"Bad Name": "x"}},
+		{headers: map[string]string{"X-Note": "a\r\nInjected: 1"}},
+		{session: "accept"},
+		{session: "x session"},
+	} {
+		_, err := New(Config{Name: "go", BaseURL: "https://go.test", APIKey: "key", Headers: tc.headers, SessionHeader: tc.session})
+		if !errors.Is(err, otogi.ErrInvalid) {
+			t.Errorf("headers %q, session %q: err = %v, want ErrInvalid", tc.headers, tc.session, err)
+		}
+	}
+}
+
 func TestNewRefusesUnknownServerTool(t *testing.T) {
 	_, err := New(Config{Name: "deepseek", BaseURL: "https://deepseek.test", APIKey: "key", ServerTools: []string{llm.BuiltinCodeExecution}})
 	if !errors.Is(err, otogi.ErrInvalid) || !strings.Contains(err.Error(), "code_execution") {
