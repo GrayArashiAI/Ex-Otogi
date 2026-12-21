@@ -2,6 +2,7 @@ package chat
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,10 +21,10 @@ func defaultPace(t *testing.T) pace {
 	return p
 }
 
-// The normal pause is the 95th percentile of the last gaps on a log scale:
-// gaps all alike still leave room past them, one long silence among them
-// does not make every pause normal, and it is never longer than pauseMax.
-// Under ten gaps, it is pauseFallback.
+// The normal pause is the 95th percentile of the last gaps on a log scale,
+// by Huber's proposal 2: gaps all alike still leave room past them, one long
+// silence among them does not make every pause normal, and it is never
+// longer than pauseMax. Under ten gaps, it is pauseFallback.
 func TestNormalPause(t *testing.T) {
 	t.Parallel()
 	secs := func(ss ...float64) []time.Duration {
@@ -43,8 +44,8 @@ func TestNormalPause(t *testing.T) {
 		{"few", secs(5, 5, 5), 30 * time.Minute, 600},
 		{"few, capped", secs(5, 5, 5), 5 * time.Minute, 300},
 		{"alike", secs(5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5), 30 * time.Minute, 8.189950979},
-		{"short", secs(append(short, 6)...), 30 * time.Minute, 16.685379475},
-		{"short and four hours", secs(append(short, 4*3600)...), 30 * time.Minute, 14.968552302},
+		{"short", secs(append(short, 6)...), 30 * time.Minute, 14.016545445},
+		{"short and four hours", secs(append(short, 4*3600)...), 30 * time.Minute, 15.581707283},
 		{"hours", secs(7200, 7200, 7200, 7200, 7200, 7200, 7200, 7200, 7200, 7200, 7200, 7200), 30 * time.Minute, 1800},
 	} {
 		if got := normalPause(c.gaps, c.pauseMax).Seconds(); math.Abs(got-c.want) > 1e-6 {
@@ -52,6 +53,9 @@ func TestNormalPause(t *testing.T) {
 		}
 	}
 }
+
+// alternate is who sends the i-th of a run of member messages taking turns.
+func alternate(i int) string { return []string{"user:Alice", "user:Bob"}[i%2] }
 
 // The clock moves one step per member message, and past the normal pause
 // one per minute of silence, up to the moment asked about; the agent's own
@@ -61,9 +65,11 @@ func TestClock(t *testing.T) {
 	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	var lines []line
 	at := start
+	members := 0
 	member := func(d time.Duration) {
 		at = at.Add(d)
-		lines = append(lines, line{At: at, ActorID: "user:Alice"})
+		lines = append(lines, line{At: at, ActorID: alternate(members)})
+		members++
 	}
 	member(0)
 	lines = append(lines, line{At: at.Add(time.Second), Outgoing: true}) // the agent: no step
@@ -91,19 +97,48 @@ func TestClock(t *testing.T) {
 func TestClockReadsTheLastGaps(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	lines := []line{{At: at, ActorID: "user:Alice"}}
+	lines := []line{{At: at, ActorID: alternate(0)}}
 	for range 10 {
 		at = at.Add(time.Hour)
-		lines = append(lines, line{At: at, ActorID: "user:Alice"})
+		lines = append(lines, line{At: at, ActorID: alternate(len(lines))})
 	}
 	for range 20 {
 		at = at.Add(5 * time.Second)
-		lines = append(lines, line{At: at, ActorID: "user:Bob"})
+		lines = append(lines, line{At: at, ActorID: alternate(len(lines))})
 	}
 	steps := clock(lines, at.Add(2*time.Minute), defaultPace(t))
 	// The last 20 gaps are all 5s, a normal pause of 8.19s (TestNormalPause's
 	// "alike"): the two minutes move the clock on by (120 - 8.19)/60.
 	if got := steps[len(lines)] - steps[len(lines)-1]; !near(got, (120-8.189950979)/60) {
+		t.Fatalf("the two minutes moved the clock on by %v", got)
+	}
+}
+
+// The normal pause is read from turn gaps only: a member sending ten
+// messages a second apart is typing, not the chat pausing, and leaves the
+// normal pause of twelve turns 30s apart as it was.
+func TestClockSkipsAMembersOwnRun(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	lines := []line{{At: at, ActorID: alternate(0)}}
+	for range 12 {
+		at = at.Add(30 * time.Second)
+		lines = append(lines, line{At: at, ActorID: alternate(len(lines))})
+	}
+	for range 10 {
+		at = at.Add(time.Second)
+		lines = append(lines, line{At: at, ActorID: "user:Carol"})
+	}
+	steps := clock(lines, at.Add(2*time.Minute), defaultPace(t))
+	// Twelve turn gaps of 30s and the 1s before Carol's first message: the
+	// normal pause is 47.51s. Her nine gaps among her own messages are not
+	// read: with them, the last 20 gaps would be ten of 30s and ten of 1s,
+	// and the normal pause 151.41s.
+	pause := normalPause(append(slices.Repeat([]time.Duration{30 * time.Second}, 12), time.Second), defaultPace(t).pauseMax)
+	if !near(pause.Seconds(), 47.514854177) {
+		t.Fatalf("normal pause %v", pause)
+	}
+	if got := steps[len(lines)] - steps[len(lines)-1]; !near(got, (120-pause.Seconds())/60) {
 		t.Fatalf("the two minutes moved the clock on by %v", got)
 	}
 }

@@ -22,12 +22,13 @@ import (
 // pace; silence past the chat's normal pause moves it on too, one step per
 // pace.silence, so that a chat picked up hours later has mostly forgotten
 // the last. The normal pause is how long the chat's longer pauses run: the
-// 95th percentile of its last pauseGaps gaps, read as log-normal with
-// Huber's estimates of location and scale, so that the seconds between
-// messages sent in a row do not make every pause look long. Each message
-// counts 2^(-steps/pace.memory), steps being how far the clock has moved on
-// since: those who stopped talking fade out, within minutes in a busy chat,
-// over hours in a slow one.
+// 95th percentile of its last pauseGaps turn gaps, those where another
+// member speaks, read as log-normal with Huber's location and scale
+// estimated together, so that neither the seconds between messages one
+// member sends in a row nor a long silence among them moves it far. Each
+// message counts 2^(-steps/pace.memory), steps being how far the clock has
+// moved on since: those who stopped talking fade out, within minutes in a
+// busy chat, over hours in a slow one.
 //
 // From the members' faded counts a_i:
 //   - the effective number of people k = (Σa)²/Σa², the inverse Simpson
@@ -55,8 +56,8 @@ const (
 	// messages are read: each member message moves the clock on at least a
 	// step, so those further back count less than 2^-8, 1/256.
 	shareMemories = 8
-	// pauseGaps is how many of the last gaps between member messages the
-	// normal pause is read from; under pauseGapsMin, it is pauseFallback.
+	// pauseGaps is how many of the last turn gaps the normal pause is read
+	// from; under pauseGapsMin, it is pauseFallback.
 	pauseGaps     = 20
 	pauseGapsMin  = 10
 	pauseFallback = 10 * time.Minute
@@ -68,6 +69,13 @@ const (
 	pauseScaleMin = 0.3
 	// huberC is Huber's tuning constant: 95% efficient for normal data.
 	huberC = 1.345
+	// huberBeta is E[ψ(Z)²] for a standard normal Z and Huber's ψ at
+	// huberC, which makes the scale of huberJoint a normal's standard
+	// deviation.
+	huberBeta = 0.7101645482690484
+	// huberRounds bounds huberJoint's rounds: on 7642 windows of Eku's
+	// chats it settled within 233, half of them within 22.
+	huberRounds = 1000
 	// madScale makes the median absolute deviation a normal's standard
 	// deviation.
 	madScale = 1.4826
@@ -186,22 +194,30 @@ func (m *Module) share(ctx context.Context, e otogi.Event, p *profile) (shareOf,
 // one step per member message, and one per pace.silence of silence past
 // the chat's normal pause before it. The agent's own lines move it on by
 // neither.
+//
+// The normal pause is read from turn gaps, those before a member message
+// by someone other than the member message before it. A member's own run
+// of messages is their typing, not a pause of the chat: left in, it splits
+// the gaps into seconds and the chat's real pauses.
 func clock(lines []line, at time.Time, p pace) []float64 {
 	steps := make([]float64, len(lines)+1)
 	var gaps []time.Duration
 	var last time.Time
+	var lastActor string
 	var c float64
 	for i, l := range lines {
 		if !l.Outgoing {
 			if !last.IsZero() {
 				gap := l.At.Sub(last)
 				c += 1 + silent(gap, normalPause(gaps, p.pauseMax), p.silence)
-				gaps = append(gaps, gap)
-				if len(gaps) > pauseGaps {
-					gaps = gaps[1:]
+				if l.ActorID != lastActor {
+					gaps = append(gaps, gap)
+					if len(gaps) > pauseGaps {
+						gaps = gaps[1:]
+					}
 				}
 			}
-			last = l.At
+			last, lastActor = l.At, l.ActorID
 		}
 		steps[i] = c
 	}
@@ -217,18 +233,18 @@ func silent(gap, normal, silence time.Duration) float64 {
 	return float64(max(0, gap-normal)) / float64(silence)
 }
 
-// normalPause is how long the chat's longer pauses run, from its last gaps:
-// their 95th percentile on a log scale, at most pauseMax.
+// normalPause is how long the chat's longer pauses run, from its last turn
+// gaps: their 95th percentile on a log scale, by Huber's proposal 2, at most
+// pauseMax.
 func normalPause(gaps []time.Duration, pauseMax time.Duration) time.Duration {
 	if len(gaps) < pauseGapsMin {
 		return min(pauseFallback, pauseMax)
 	}
 	logs := make([]float64, len(gaps))
-	ones := make([]float64, len(gaps))
 	for i, g := range gaps {
-		logs[i], ones[i] = math.Log(max(g.Seconds(), 0.5)), 1
+		logs[i] = math.Log(max(g.Seconds(), 0.5))
 	}
-	mu, scale := huber(logs, ones, pauseScaleMin)
+	mu, scale := huberJoint(logs, pauseScaleMin)
 	return min(pauseMax, time.Duration(math.Exp(mu+pauseZ*scale)*float64(time.Second)))
 }
 
@@ -279,6 +295,43 @@ func huber(xs, ws []float64, scaleMin float64) (mu, scale float64) {
 			return next, scale
 		}
 		mu = next
+	}
+	return mu, scale
+}
+
+// huberJoint is Huber's proposal 2: the location and scale of xs solved
+// together, the scale at least scaleMin. From the median and the median
+// absolute deviation, each round moves mu by scale times the mean of ψ and
+// sets scale to scale·√(mean ψ² / huberBeta), ψ(r) the residual r over
+// scale clamped to ±huberC, until neither moves. The problem is jointly
+// convex, so the estimate moves with xs smoothly; huber's scale, held at
+// the median absolute deviation, jumps when xs form two clusters and the
+// median crosses from one to the other.
+func huberJoint(xs []float64, scaleMin float64) (mu, scale float64) {
+	ones := make([]float64, len(xs))
+	for i := range ones {
+		ones[i] = 1
+	}
+	mu = weightedMedian(xs, ones)
+	dev := make([]float64, len(xs))
+	for i, x := range xs {
+		dev[i] = math.Abs(x - mu)
+	}
+	scale = max(scaleMin, madScale*weightedMedian(dev, ones))
+	n := float64(len(xs))
+	for range huberRounds {
+		var sum, squares float64
+		for _, x := range xs {
+			psi := max(-huberC, min(huberC, (x-mu)/scale))
+			sum, squares = sum+psi, squares+psi*psi
+		}
+		nextMu := mu + scale*sum/n
+		nextScale := max(scaleMin, scale*math.Sqrt(squares/(n*huberBeta)))
+		moved := max(math.Abs(nextMu-mu), math.Abs(nextScale-scale))
+		mu, scale = nextMu, nextScale
+		if moved < 1e-9 {
+			break
+		}
 	}
 	return mu, scale
 }
